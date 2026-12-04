@@ -486,6 +486,7 @@
         "webhooks": "Webhooks",
         "logs": "Journaux",
         "apikeys": "Clés API",
+        "notifications": "Notifications",
         "about": "À propos"
       }
     },
@@ -497,6 +498,7 @@
         "logs": "Journaux",
         "webhooks": "Webhooks",
         "apikeys": "Clés API",
+        "notifications": "Notifications",
         "about": "À propos"
       },
       "action": {
@@ -656,6 +658,18 @@
         "deleteTitle": "Supprimer cette clé d'API ?",
         "deleteConfirm": "Elle cessera de fonctionner immédiatement.",
         "deleted": "Clé d'API supprimée"
+      },
+      "notifications": {
+        "title": "Notifications de lecture",
+        "subtitle": "Recevez une notification sur cet appareil quand quelqu’un démarre ou arrête un film ou un épisode.",
+        "toggle": "Activer les notifications sur cet appareil",
+        "test": "Envoyer une notification de test",
+        "testSent": "Notification de test envoyée.",
+        "testNone": "Aucun appareil abonné n’a reçu la notification.",
+        "notInstalled": "Les notifications ne fonctionnent que dans l’application installée. Ajoutez Jellystics à l’écran d’accueil (sur iPhone : Safari → Partager → Sur l’écran d’accueil), puis ouvrez-la depuis l’icône.",
+        "unsupported": "Cet appareil ne prend pas en charge les notifications push (iOS 16.4 ou plus récent requis sur iPhone).",
+        "denied": "Les notifications sont bloquées pour Jellystics. Autorisez-les dans les réglages de notifications du téléphone, puis réessayez.",
+        "error": "Impossible de modifier les notifications."
       },
       "about": {
         "description": "Suivi des statistiques et de l'activité Jellyfin.",

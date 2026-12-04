@@ -22,6 +22,7 @@ type Container struct {
 	AuthSession AuthSessionRepository
 	PluginSync  PluginSyncRepository
 	MeLink      MeLinkRepository
+	Push        PushRepository
 }
 
 // New wires all GORM-backed repository implementations.
@@ -45,5 +46,6 @@ func New(db *gorm.DB) *Container {
 		AuthSession: &authSessionRepo{db},
 		PluginSync:  &pluginSyncRepo{db},
 		MeLink:      &meLinkRepo{db},
+		Push:        &pushRepo{db},
 	}
 }

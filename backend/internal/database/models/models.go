@@ -459,3 +459,26 @@ type AuthSession struct {
 }
 
 func (AuthSession) TableName() string { return "auth_sessions" }
+
+// PushKeys is the VAPID key pair used to sign Web Push requests (single row).
+type PushKeys struct {
+	Id         int    `gorm:"column:id;primaryKey"`
+	PublicKey  string `gorm:"column:public_key"`
+	PrivateKey string `gorm:"column:private_key"`
+}
+
+func (PushKeys) TableName() string { return "push_keys" }
+
+// PushSubscription is one device subscribed to playback notifications.
+type PushSubscription struct {
+	Id            int64     `gorm:"column:id;primaryKey;autoIncrement"`
+	AuthSessionId string    `gorm:"column:auth_session_id"`
+	UserId        string    `gorm:"column:user_id"`
+	Endpoint      string    `gorm:"column:endpoint"`
+	P256dh        string    `gorm:"column:p256dh"`
+	Auth          string    `gorm:"column:auth"`
+	Lang          string    `gorm:"column:lang"`
+	CreatedAt     time.Time `gorm:"column:created_at;autoCreateTime"`
+}
+
+func (PushSubscription) TableName() string { return "push_subscriptions" }

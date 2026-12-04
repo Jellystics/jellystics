@@ -1,0 +1,15 @@
+{
+  "name": "Jellystics",
+  "short_name": "Jellystics",
+  "description": "Jellyfin statistics",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d0d0d",
+  "theme_color": "#0d0d0d",
+  "icons": [
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/logo.png", "sizes": "1254x1254", "type": "image/png", "purpose": "any" }
+  ]
+}

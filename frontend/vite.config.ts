@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => ({
       '/utils': { target: 'http://localhost:3000', changeOrigin: true },
       '/webhooks': { target: 'http://localhost:3000', changeOrigin: true },
       '/proxy': { target: 'http://localhost:3000', changeOrigin: true },
+      '/push': { target: 'http://localhost:3000', changeOrigin: true },
       '/socket.io': { target: 'http://localhost:3000', ws: true },
     },
   },

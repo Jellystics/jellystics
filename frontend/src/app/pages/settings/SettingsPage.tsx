@@ -9,6 +9,7 @@ import { LogsSection } from './sections/LogsSection'
 import { WebhooksSection } from './sections/WebhooksSection'
 import { ApiKeysSection } from './sections/ApiKeysSection'
 import { AboutSection } from './sections/AboutSection'
+import { NotificationsSection } from './sections/NotificationsSection'
 import styles from './SettingsPage.module.css'
 
 import { SETTINGS_SECTIONS, type SettingsSection } from './sections'
@@ -20,6 +21,7 @@ const VIEWS: Record<SettingsSection, () => ReactNode> = {
   logs: () => <LogsSection />,
   webhooks: () => <div className={styles.stack}><WebhooksSection /></div>,
   apikeys: () => <div className={styles.stack}><ApiKeysSection /></div>,
+  notifications: () => <NotificationsSection />,
   about: () => <AboutSection />,
 }
 

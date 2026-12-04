@@ -229,3 +229,15 @@ type AuthSessionRepository interface {
 	// ListIdle returns sessions not seen since before.
 	ListIdle(ctx context.Context, before time.Time) ([]models.AuthSession, error)
 }
+
+// PushRepository manages the VAPID keys and the Web Push subscriptions.
+type PushRepository interface {
+	// GetOrCreateKeys returns the stored VAPID keys, storing gen() on first use.
+	GetOrCreateKeys(ctx context.Context, gen func() (public, private string, err error)) (*models.PushKeys, error)
+	// UpsertSubscription stores s, replacing any row with the same endpoint.
+	UpsertSubscription(ctx context.Context, s *models.PushSubscription) error
+	DeleteByEndpoint(ctx context.Context, endpoint string) error
+	DeleteBySessionEndpoint(ctx context.Context, sessionId, endpoint string) error
+	ListBySession(ctx context.Context, sessionId string) ([]models.PushSubscription, error)
+	List(ctx context.Context) ([]models.PushSubscription, error)
+}

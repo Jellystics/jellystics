@@ -486,6 +486,7 @@
         "webhooks": "Webhooks",
         "logs": "Registros",
         "apikeys": "Claves API",
+        "notifications": "Notificaciones",
         "about": "Acerca de"
       }
     },
@@ -497,6 +498,7 @@
         "logs": "Registros",
         "webhooks": "Webhooks",
         "apikeys": "Claves API",
+        "notifications": "Notificaciones",
         "about": "Acerca de"
       },
       "action": {
@@ -656,6 +658,18 @@
         "deleteTitle": "¿Eliminar esta clave API?",
         "deleteConfirm": "Dejará de funcionar de inmediato.",
         "deleted": "Clave API eliminada"
+      },
+      "notifications": {
+        "title": "Notificaciones de reproducción",
+        "subtitle": "Recibe una notificación en este dispositivo cuando alguien inicia o detiene una película o un episodio.",
+        "toggle": "Activar las notificaciones en este dispositivo",
+        "test": "Enviar una notificación de prueba",
+        "testSent": "Notificación de prueba enviada.",
+        "testNone": "Ningún dispositivo suscrito recibió la notificación.",
+        "notInstalled": "Las notificaciones solo funcionan en la aplicación instalada. Añade Jellystics a la pantalla de inicio (en iPhone: Safari → Compartir → Añadir a pantalla de inicio) y ábrela desde su icono.",
+        "unsupported": "Este dispositivo no admite notificaciones push (en iPhone se requiere iOS 16.4 o posterior).",
+        "denied": "Las notificaciones están bloqueadas para Jellystics. Permítelas en los ajustes de notificaciones del teléfono y vuelve a intentarlo.",
+        "error": "No se pudieron cambiar las notificaciones."
       },
       "about": {
         "description": "Estadísticas y seguimiento de actividad de Jellyfin.",

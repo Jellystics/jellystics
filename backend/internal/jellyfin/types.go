@@ -192,15 +192,19 @@ type SessionInfo struct {
 }
 
 type SessionItem struct {
-	Id           string        `json:"Id"`
-	Name         string        `json:"Name"`
-	Type         string        `json:"Type"`
-	SeriesName   *string       `json:"SeriesName"`
-	SeasonId     *string       `json:"SeasonId"`
-	SeriesId     *string       `json:"SeriesId"`
-	Container    *string       `json:"Container"`
-	MediaStreams []MediaStream `json:"MediaStreams"`
-	MediaSources []MediaSource `json:"MediaSources"`
+	Id         string  `json:"Id"`
+	Name       string  `json:"Name"`
+	Type       string  `json:"Type"`
+	SeriesName *string `json:"SeriesName"`
+	SeasonId   *string `json:"SeasonId"`
+	SeriesId   *string `json:"SeriesId"`
+	// Episode numbers and movie year (playback notifications only).
+	IndexNumber       *int          `json:"IndexNumber"`
+	ParentIndexNumber *int          `json:"ParentIndexNumber"`
+	ProductionYear    *int          `json:"ProductionYear"`
+	Container         *string       `json:"Container"`
+	MediaStreams      []MediaStream `json:"MediaStreams"`
+	MediaSources      []MediaSource `json:"MediaSources"`
 	// Music fields
 	AlbumId      *string `json:"AlbumId"`
 	AlbumArtist  *string `json:"AlbumArtist"`

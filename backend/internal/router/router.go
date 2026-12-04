@@ -94,6 +94,16 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	// Sessions
 	authed.GET("/sessions/current", sessionsH.Current)
 
+	// Web Push playback notifications (installed PWA, Settings → Notifications)
+	if svcs.Push != nil {
+		pushH := handler.NewPushHandler(svcs.Push)
+		pushG := authed.Group("/push")
+		pushG.GET("/vapid-key", pushH.VapidKey)
+		pushG.POST("/subscribe", pushH.Subscribe)
+		pushG.DELETE("/subscribe", pushH.Unsubscribe)
+		pushG.POST("/test", pushH.Test)
+	}
+
 	// Webhooks – note: fixed paths (/event-status, /toggle-event/:eventType)
 	// must be registered before the /:id wildcard.
 	webhooks := authed.Group("/webhooks")

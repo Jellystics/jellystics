@@ -21,6 +21,7 @@ import (
 	authsvc "github.com/Jellystics/Jellystics/internal/service/auth"
 	geosvc "github.com/Jellystics/Jellystics/internal/service/geo"
 	"github.com/Jellystics/Jellystics/internal/service/pluginsync"
+	pushsvc "github.com/Jellystics/Jellystics/internal/service/push"
 	"github.com/Jellystics/Jellystics/internal/service/scheduler"
 	statssvc "github.com/Jellystics/Jellystics/internal/service/stats"
 	syncsvc "github.com/Jellystics/Jellystics/internal/service/sync"
@@ -98,7 +99,10 @@ func main() {
 	pluginSvc := pluginsync.New(repos)
 	pluginSvc.OnDataChanged = handler.ResetStatsCaches
 	pluginSvc.PublicURL, pluginSvc.Port = cfg.PublicURL, cfg.Port
+	pushSvc := pushsvc.New(repos)
+	syncSvc.SetNotifier(pushSvc)
 	svcs := &service.Container{
+		Push:       pushSvc,
 		Auth:       authsvc.New(repos, jfClient, cfg),
 		Sync:       syncSvc,
 		Stats:      statssvc.New(repos),

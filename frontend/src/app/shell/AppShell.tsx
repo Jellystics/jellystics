@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Outlet } from 'react-router-dom'
 import { toast } from '@/ui'
 import socket, { useSocketEvent } from '@/lib/socket'
+import { syncPush } from '@/lib/push'
 import { CrumbLabelContext, type CrumbLabels, type CrumbOverride } from './crumbs'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
@@ -26,7 +27,7 @@ function TaskToast() {
 }
 
 export function AppShell() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const mainRef = useRef<HTMLElement>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [liveCount, setLiveCount] = useState(0)
@@ -38,6 +39,9 @@ export function AppShell() {
     socket.connect()
     return () => { socket.disconnect() }
   }, [])
+
+  const lang = i18n.resolvedLanguage || 'en'
+  useEffect(() => { void syncPush(lang) }, [lang])
 
   useSocketEvent('sessions', useCallback((data: unknown) => {
     if (Array.isArray(data)) setLiveCount(data.filter((s) => (s as { NowPlayingItem?: unknown })?.NowPlayingItem).length)

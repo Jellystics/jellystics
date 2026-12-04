@@ -13,16 +13,27 @@ import (
 	"github.com/Jellystics/Jellystics/internal/database/models"
 	"github.com/Jellystics/Jellystics/internal/jellyfin"
 	"github.com/Jellystics/Jellystics/internal/repository"
+	"github.com/Jellystics/Jellystics/internal/service/push"
 	"github.com/Jellystics/Jellystics/internal/ws"
 	"gorm.io/datatypes"
 )
 
 type Service struct {
-	repos  *repository.Container
-	jf     *jellyfin.Client
-	hub    *ws.Hub
-	tickMu gosync.Mutex // serialises SessionTick (ticker + manual task)
+	repos    *repository.Container
+	jf       *jellyfin.Client
+	hub      *ws.Hub
+	tickMu   gosync.Mutex // serialises SessionTick (ticker + manual task)
+	notifier Notifier     // optional: playback start/stop notifications
 }
+
+// Notifier receives the movie / episode plays that started or stopped during
+// a tracking poll. It must not block.
+type Notifier interface {
+	NotifyPlayback(events []push.Event)
+}
+
+// SetNotifier plugs the playback notifier (nil disables notifications).
+func (s *Service) SetNotifier(n Notifier) { s.notifier = n }
 
 func New(repos *repository.Container, jf *jellyfin.Client, hub *ws.Hub) *Service {
 	return &Service{repos: repos, jf: jf, hub: hub}

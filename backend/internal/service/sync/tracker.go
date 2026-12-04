@@ -570,6 +570,7 @@ func (s *Service) SessionTick(ctx context.Context) {
 	}
 	var entries []models.JFActivityWatchdog
 	var closed []closedPlay
+	var started []int // indexes in entries of the plays that began this poll
 
 	for _, sess := range sessions {
 		o, ok := observe(sess)
@@ -580,6 +581,7 @@ func (s *Service) SessionTick(ctx context.Context) {
 
 		prev, had := prevByID[sess.Id]
 		var e models.JFActivityWatchdog
+		isNew := true
 		switch {
 		case !had:
 			e = newEntry(o, now, firstHead(o, ms(PollInterval)), false)
@@ -589,6 +591,7 @@ func (s *Service) SessionTick(ctx context.Context) {
 			e = newEntry(o, now, 0, false)
 		case samePlay(&prev, o, now):
 			e = accumulate(prev, o, now)
+			isNew = false
 		default:
 			el := elapsedMs(&prev, now)
 			head := minI64(firstHead(o, el), el)
@@ -596,6 +599,9 @@ func (s *Service) SessionTick(ctx context.Context) {
 			e = newEntry(o, now, head, prev.PeriodicReporter)
 		}
 		refresh(&e, o, now)
+		if isNew {
+			started = append(started, len(entries))
+		}
 		entries = append(entries, e)
 	}
 
@@ -642,6 +648,14 @@ func (s *Service) SessionTick(ctx context.Context) {
 
 	if err := s.repos.Watchdog.Upsert(ctx, entries); err != nil {
 		log.Printf("[tracker] watchdog upsert failed: %v", err)
+	} else if s.notifier != nil {
+		// Only once the state is saved: a poll replayed after a failed write
+		// would otherwise notify the same start / stop twice.
+		sp := make([]startedPlay, 0, len(started))
+		for _, i := range started {
+			sp = append(sp, startedPlay{wd: entries[i], item: listed[entries[i].Id].NowPlayingItem})
+		}
+		s.notifier.NotifyPlayback(playbackEvents(sp, closed))
 	}
 	for _, c := range closed {
 		if c.deleteRow {

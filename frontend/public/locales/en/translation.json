@@ -486,6 +486,7 @@
         "webhooks": "Webhooks",
         "logs": "Logs",
         "apikeys": "API keys",
+        "notifications": "Notifications",
         "about": "About"
       }
     },
@@ -497,6 +498,7 @@
         "logs": "Logs",
         "webhooks": "Webhooks",
         "apikeys": "API keys",
+        "notifications": "Notifications",
         "about": "About"
       },
       "action": {
@@ -656,6 +658,18 @@
         "deleteTitle": "Delete this API key?",
         "deleteConfirm": "It will stop working immediately.",
         "deleted": "API key deleted"
+      },
+      "notifications": {
+        "title": "Playback notifications",
+        "subtitle": "Get a notification on this device when someone starts or stops a movie or an episode.",
+        "toggle": "Enable notifications on this device",
+        "test": "Send a test notification",
+        "testSent": "Test notification sent.",
+        "testNone": "No subscribed device received the notification.",
+        "notInstalled": "Notifications only work in the installed app. Add Jellystics to your home screen (on iPhone: Safari → Share → Add to Home Screen), then open it from its icon.",
+        "unsupported": "This device does not support push notifications (iOS 16.4 or later is required on iPhone).",
+        "denied": "Notifications are blocked for Jellystics. Allow them in the phone notification settings, then try again.",
+        "error": "Could not change notifications."
       },
       "about": {
         "description": "Jellyfin statistics and activity tracking.",

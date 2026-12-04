@@ -73,7 +73,7 @@ const episodeTrail = (m: Match, l: CrumbLabels): Crumb[] => {
     { label: 'app.crumb.episode' },
   ]
 }
-const SETTINGS_SECTIONS = ['config', 'tasks', 'backup', 'logs', 'webhooks', 'apikeys', 'about']
+const SETTINGS_SECTIONS = ['config', 'tasks', 'backup', 'logs', 'webhooks', 'apikeys', 'notifications', 'about']
 const settingsTrail = (m: Match): Crumb[] => [{ label: 'app.nav.settings', to: '/settings' }, ...(SETTINGS_SECTIONS.includes(m.params.section ?? 'config') ? [{ label: `app.crumb.settings.${m.params.section ?? 'config'}` }] : [])]
 
 export const routes: RouteObject[] = [
