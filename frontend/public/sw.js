@@ -16,7 +16,7 @@ self.addEventListener('push', (event) => {
       body: data.body || '',
       tag: data.tag,
       renotify: Boolean(data.tag), // the stop replaces the start, and still alerts
-      icon: '/apple-touch-icon.png',
+      icon: '/icon-192.png',
       badge: '/logo-64.png',
       data: { url: data.url || '/' },
     }),
