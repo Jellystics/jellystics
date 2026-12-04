@@ -13,37 +13,37 @@ import (
 func p[T any](v T) *T { return &v }
 
 func TestFormat_StartMovieFr(t *testing.T) {
-	m := format(Event{Started: true, PlayId: "a1", UserName: "Alice", MediaType: "Movie", Name: "Inception", Year: p(2010), Device: "Salon TV"}, "fr")
-	if m.Title != "▶️ Alice regarde" || m.Body != "Inception (2010) · Salon TV" || m.Tag != "play-a1" || m.URL != "/live" {
+	m := format(Event{Started: true, PlayId: "a1", UserName: "Alice", MediaType: "Movie", Name: "Inception", Year: p(2010)}, "fr")
+	if m.Title != "Alice regarde" || m.Body != "Inception (2010)" || m.Tag != "play-a1" || m.URL != "/live" {
 		t.Fatalf("got %+v", m)
 	}
 }
 
 func TestFormat_StartEpisodeEn(t *testing.T) {
-	m := format(Event{Started: true, PlayId: "a1", UserName: "Bob", MediaType: "Episode", Name: "The Injury", SeriesName: p("The Office"), Season: p(2), Episode: p(5), Device: "iPhone"}, "en")
-	if m.Title != "▶️ Bob is watching" || m.Body != "The Office · S02E05 – The Injury · iPhone" {
+	m := format(Event{Started: true, PlayId: "a1", UserName: "Bob", MediaType: "Episode", Name: "The Injury", SeriesName: p("The Office"), Season: p(2), Episode: p(5)}, "en")
+	if m.Title != "Bob is watching" || m.Body != "The Office · S02E05 – The Injury" {
 		t.Fatalf("got %+v", m)
 	}
 }
 
 func TestFormat_StopFrWithPercent(t *testing.T) {
-	m := format(Event{PlayId: "a1", UserName: "Alice", MediaType: "Movie", Name: "Inception", Device: "Salon TV",
+	m := format(Event{PlayId: "a1", UserName: "Alice", MediaType: "Movie", Name: "Inception",
 		WatchedMs: (72*60 + 10) * 1000, PositionTicks: p(int64(85 * 10_000_000)), RunTimeTicks: p(int64(100 * 10_000_000))}, "fr")
-	if m.Title != "⏹️ Alice a arrêté" || m.Body != "Inception · 1 h 12 regardés (85 %) · Salon TV" {
+	if m.Title != "Alice a arrêté" || m.Body != "Inception · 1 h 12 (85 %)" {
 		t.Fatalf("got %+v", m)
 	}
 }
 
 func TestFormat_StopEsShortNoRuntime(t *testing.T) {
 	m := format(Event{PlayId: "a1", UserName: "Ana", MediaType: "Episode", Name: "Pilot", SeriesName: p("Lost"), WatchedMs: 10_000}, "es")
-	if m.Title != "⏹️ Ana ha parado" || m.Body != "Lost – Pilot · < 1 min vistos" {
+	if m.Title != "Ana ha parado" || m.Body != "Lost – Pilot · < 1 min" {
 		t.Fatalf("got %+v", m)
 	}
 }
 
 func TestFormat_UnknownLangFallsBackToEnglish(t *testing.T) {
 	m := format(Event{PlayId: "x", UserName: "Z", MediaType: "Movie", Name: "M", WatchedMs: 12 * 60_000}, "de")
-	if m.Title != "⏹️ Z stopped" || m.Body != "M · 12 min watched" {
+	if m.Title != "Z stopped" || m.Body != "M · 12 min" {
 		t.Fatalf("got %+v", m)
 	}
 }
@@ -111,7 +111,7 @@ func TestDeliver_SkipsViewerOwnSubscriptions(t *testing.T) {
 	snd := &fakeSender{}
 	s := newService(repo, snd)
 	s.deliver(context.Background(), []Event{{Started: true, PlayId: "1", UserId: "alice", UserName: "Alice", MediaType: "Movie", Name: "M"}})
-	if len(snd.sent) != 1 || snd.sent[0].endpoint != "https://push/bob" || snd.sent[0].msg.Title != "▶️ Alice is watching" {
+	if len(snd.sent) != 1 || snd.sent[0].endpoint != "https://push/bob" || snd.sent[0].msg.Title != "Alice is watching" {
 		t.Fatalf("sent = %+v", snd.sent)
 	}
 }

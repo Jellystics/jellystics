@@ -27,7 +27,6 @@ func baseEvent(wd models.JFActivityWatchdog) (push.Event, bool) {
 		MediaType:    *wd.MediaType,
 		Name:         deref(wd.NowPlayingItemName),
 		SeriesName:   wd.SeriesName,
-		Device:       deref(wd.DeviceName),
 		RunTimeTicks: wd.RunTimeTicks,
 	}, true
 }

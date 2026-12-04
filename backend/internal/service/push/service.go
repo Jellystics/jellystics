@@ -38,7 +38,6 @@ type Event struct {
 	Season        *int
 	Episode       *int
 	Year          *int
-	Device        string
 	WatchedMs     int64  // stop only
 	PositionTicks *int64 // stop only: last position
 	RunTimeTicks  *int64
@@ -228,16 +227,16 @@ func (s *Service) send(ctx context.Context, sub models.PushSubscription, m Messa
 // ─── Text ─────────────────────────────────────────────────────────────────────
 
 type texts struct {
-	watching, stopped, watched, test string
-	hour                             func(h, m int64) string
-	minutes                          func(m int64) string
-	lessThanMinute                   string
-	percent                          func(p int64) string
+	watching, stopped, test string
+	hour                    func(h, m int64) string
+	minutes                 func(m int64) string
+	lessThanMinute          string
+	percent                 func(p int64) string
 }
 
 var langs = map[string]texts{
 	"fr": {
-		watching: "▶️ %s regarde", stopped: "⏹️ %s a arrêté", watched: "%s regardés",
+		watching: "%s regarde", stopped: "%s a arrêté",
 		test:           "Les notifications de lecture sont activées sur cet appareil.",
 		hour:           func(h, m int64) string { return fmt.Sprintf("%d h %02d", h, m) },
 		minutes:        func(m int64) string { return fmt.Sprintf("%d min", m) },
@@ -245,7 +244,7 @@ var langs = map[string]texts{
 		percent:        func(p int64) string { return fmt.Sprintf("(%d %%)", p) },
 	},
 	"en": {
-		watching: "▶️ %s is watching", stopped: "⏹️ %s stopped", watched: "%s watched",
+		watching: "%s is watching", stopped: "%s stopped",
 		test:           "Playback notifications are enabled on this device.",
 		hour:           func(h, m int64) string { return fmt.Sprintf("%dh %02dm", h, m) },
 		minutes:        func(m int64) string { return fmt.Sprintf("%d min", m) },
@@ -253,7 +252,7 @@ var langs = map[string]texts{
 		percent:        func(p int64) string { return fmt.Sprintf("(%d%%)", p) },
 	},
 	"es": {
-		watching: "▶️ %s está viendo", stopped: "⏹️ %s ha parado", watched: "%s vistos",
+		watching: "%s está viendo", stopped: "%s ha parado",
 		test:           "Las notificaciones de reproducción están activadas en este dispositivo.",
 		hour:           func(h, m int64) string { return fmt.Sprintf("%d h %02d", h, m) },
 		minutes:        func(m int64) string { return fmt.Sprintf("%d min", m) },
@@ -307,7 +306,7 @@ func format(ev Event, lang string) Message {
 	title := fmt.Sprintf(t.watching, ev.UserName)
 	if !ev.Started {
 		title = fmt.Sprintf(t.stopped, ev.UserName)
-		w := fmt.Sprintf(t.watched, t.duration(ev.WatchedMs))
+		w := t.duration(ev.WatchedMs)
 		if ev.PositionTicks != nil && ev.RunTimeTicks != nil && *ev.RunTimeTicks > 0 {
 			pct := *ev.PositionTicks * 100 / *ev.RunTimeTicks
 			if pct > 100 {
@@ -316,9 +315,6 @@ func format(ev Event, lang string) Message {
 			w += " " + t.percent(pct)
 		}
 		parts = append(parts, w)
-	}
-	if ev.Device != "" {
-		parts = append(parts, ev.Device)
 	}
 	return Message{Title: title, Body: strings.Join(parts, " · "), Tag: "play-" + ev.PlayId, URL: "/live"}
 }
