@@ -25,8 +25,17 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   return out
 }
 
+/** The service worker registration once it is active: pushManager.subscribe fails before that. */
 async function registration() {
-  return navigator.serviceWorker.getRegistration('/').then((r) => r ?? navigator.serviceWorker.register('/sw.js'))
+  const reg = await navigator.serviceWorker.getRegistration('/')
+  if (!reg) await navigator.serviceWorker.register('/sw.js')
+  return navigator.serviceWorker.ready
+}
+
+function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array) {
+  if (!a || a.byteLength !== b.byteLength) return false
+  const x = new Uint8Array(a)
+  return x.every((v, i) => v === b[i])
 }
 
 export async function currentSubscription(): Promise<PushSubscription | null> {
@@ -45,11 +54,12 @@ export async function enablePush(lang: string): Promise<NotificationPermission> 
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') return permission
   const reg = await registration()
+  const { publicKey } = await apiFetch<{ publicKey: string }>('/push/vapid-key')
+  const key = urlBase64ToUint8Array(publicKey)
   let sub = await reg.pushManager.getSubscription()
-  if (!sub) {
-    const { publicKey } = await apiFetch<{ publicKey: string }>('/push/vapid-key')
-    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) })
-  }
+  // A subscription made for another server key (key regenerated, database reset) silently gets no push.
+  if (sub && !sameKey(sub.options.applicationServerKey, key)) { await sub.unsubscribe().catch(() => false); sub = null }
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
   await sendSubscription(sub, lang)
   return permission
 }
