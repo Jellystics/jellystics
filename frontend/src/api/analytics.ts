@@ -4,7 +4,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { get, seg, V2 } from './client'
 import { usePeriodParams } from './hooks'
-import { qk, type Filters } from './keys'
+import { keepPreviousForId, qk, type Filters } from './keys'
 import type { ByType, GroupKind, ISODate, ISOTime, ItemKind, MethodSplit, RefUser } from './types'
 
 // ── /insights ────────────────────────────────────────────────────────────────
@@ -188,6 +188,6 @@ export function useUserLanguages(userId: string | undefined, filters?: Filters) 
     queryKey: qk.languages(userId ?? '', p),
     queryFn: get<UserLanguages>(`${V2}/users/${seg(userId ?? '')}/languages`, p),
     enabled: !!userId,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousForId(userId),
   })
 }

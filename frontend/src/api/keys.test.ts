@@ -1,4 +1,4 @@
-import { cleanParams, qk } from './keys'
+import { cleanParams, keepPreviousForId, qk } from './keys'
 
 it('normalises params: drops empty values and false, booleans as 1, sorted keys', () => {
   const p = cleanParams({ to: '2026-11-23', from: '2026-10-24', compare: true, userId: undefined, q: '', views: false, page: 2, libraryId: null })
@@ -27,4 +27,10 @@ it('equal requests share a key; different periods do not', () => {
   expect(JSON.stringify(qk.users(a))).toBe(JSON.stringify(qk.users(b)))
   expect(JSON.stringify(qk.users(a))).not.toBe(JSON.stringify(qk.users(c)))
   expect(qk.all).toEqual(['v2'])
+})
+
+it('keeps previous data across periods of one entity, never across entities', () => {
+  const prev = { name: 'Episode 1' }
+  expect(keepPreviousForId('e1')(prev, { queryKey: qk.episode('e1', { from: '2026-10-01' }) })).toBe(prev)
+  expect(keepPreviousForId('e2')(prev, { queryKey: qk.episode('e1', { from: '2026-10-01' }) })).toBeUndefined()
 })

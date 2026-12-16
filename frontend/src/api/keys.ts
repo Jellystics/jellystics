@@ -76,3 +76,10 @@ export const qk = {
   itemMarks: (id: string, p: QueryParams) => ['v2', 'item', id, 'marks', p] as const,
   libraryFirstViewDelay: (id: string, p: QueryParams) => ['v2', 'library', id, 'first-view-delay', p] as const,
 }
+
+/**
+ * placeholderData that keeps the previous data only while the entity id (query key [2]) is the same: switching
+ * period keeps the page steady, but one entity's data never shows under another's id.
+ */
+export const keepPreviousForId = (id: string | undefined) =>
+  <T,>(prev: T | undefined, prevQuery?: { queryKey: readonly unknown[] }): T | undefined => (prevQuery?.queryKey[2] === (id ?? '') ? prev : undefined)

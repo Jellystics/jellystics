@@ -6,7 +6,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { get, seg, V2 } from './client'
 import { usePeriodParams } from './hooks'
-import { cleanParams, qk, type Filters, type QueryParams } from './keys'
+import { cleanParams, keepPreviousForId, qk, type Filters, type QueryParams } from './keys'
 import type { ISODate, ISOTime, SkipStats } from './types'
 
 export interface LoginDevice { device: string; client: string; version: string; count: number; lastAt: ISOTime }
@@ -51,7 +51,7 @@ export interface SkippedSeries { id: string; name: string; plays: number; introR
 export interface SkipsInsight { collectedSince: ISODate | null; totals: SkipStats; series: SkippedSeries[] }
 
 function useSub<T>(key: (id: string, p: QueryParams) => readonly unknown[], path: string, id: string | undefined, p: QueryParams) {
-  return useQuery({ queryKey: key(id ?? '', p), queryFn: get<T>(path, p), enabled: !!id, placeholderData: keepPreviousData })
+  return useQuery({ queryKey: key(id ?? '', p), queryFn: get<T>(path, p), enabled: !!id, placeholderData: keepPreviousForId(id) })
 }
 
 export function useUserLogins(userId: string | undefined, filters?: Filters) {
