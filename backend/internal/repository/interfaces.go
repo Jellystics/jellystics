@@ -124,6 +124,9 @@ type WebhookRepository interface {
 	GetByID(ctx context.Context, id int) (*models.Webhook, error)
 	Create(ctx context.Context, wh *models.Webhook) error
 	Update(ctx context.Context, wh *models.Webhook) error
+	// SetLastTriggered stamps last_triggered on an existing row only; it never
+	// inserts and leaves every other column untouched.
+	SetLastTriggered(ctx context.Context, id int, at time.Time) error
 	Delete(ctx context.Context, id int) error
 }
 

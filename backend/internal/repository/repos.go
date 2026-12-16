@@ -708,6 +708,12 @@ func (r *webhookRepo) Update(ctx context.Context, wh *models.Webhook) error {
 	return r.db.WithContext(ctx).Save(wh).Error
 }
 
+func (r *webhookRepo) SetLastTriggered(ctx context.Context, id int, at time.Time) error {
+	return r.db.WithContext(ctx).Model(&models.Webhook{}).
+		Where("id = ?", id).
+		UpdateColumn("last_triggered", at).Error
+}
+
 func (r *webhookRepo) Delete(ctx context.Context, id int) error {
 	return r.db.WithContext(ctx).Delete(&models.Webhook{}, id).Error
 }
