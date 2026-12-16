@@ -426,3 +426,49 @@ func TestSilentClientIsDropped(t *testing.T) {
 		t.Fatal("silent client was not dropped after the read timeout")
 	}
 }
+
+// TestWebSocketHandshakeTimesOut verifies a peer that opens a WS but never
+// sends the "2probe" is disconnected after the handshake timeout.
+func TestWebSocketHandshakeTimesOut(t *testing.T) {
+	h := NewHub()
+	h.handshakeTimeout = 200 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(h.ServeHTTP))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/?transport=websocket"
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("websocket dial failed: %v", err)
+	}
+	defer conn.CloseNow()
+
+	if _, _, err := conn.Read(ctx); err == nil {
+		t.Fatal("expected the server to close an idle handshake")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("server did not close the idle handshake before the test deadline")
+	}
+}
+
+// TestPurgeSessions verifies unauthenticated polling sessions are evicted
+// quickly while authenticated ones live until the full TTL.
+func TestPurgeSessions(t *testing.T) {
+	h := NewHub()
+	now := time.Now()
+	h.sessionMu.Lock()
+	h.sessions = map[string]*pollSession{
+		"fresh":        {createdAt: now},
+		"unauthed-old": {createdAt: now.Add(-unauthedSessionTTL - time.Second)},
+		"authed-old":   {createdAt: now.Add(-unauthedSessionTTL - time.Second), authed: true},
+		"expired":      {createdAt: now.Add(-sessionTTL - time.Second), authed: true},
+	}
+	h.sessionMu.Unlock()
+	h.purgeSessions(now)
+	for sid, want := range map[string]bool{"fresh": true, "unauthed-old": false, "authed-old": true, "expired": false} {
+		if got := h.getSession(sid) != nil; got != want {
+			t.Errorf("session %q kept=%v, want %v", sid, got, want)
+		}
+	}
+}
