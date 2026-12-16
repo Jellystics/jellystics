@@ -14,6 +14,7 @@ export function usePeriod(): [Period, (next: Partial<Period>) => void] {
       const merged: Period = { ...parsePeriod(prev, today), ...next }
       const out = new URLSearchParams(prev)
       PERIOD_PARAMS.forEach((k) => out.delete(k))
+      out.delete('page') // a page of the old period can be past the end of the new one
       Object.entries(serializePeriod(merged)).forEach(([k, v]) => out.set(k, v))
       return out
     }, { replace: false })
