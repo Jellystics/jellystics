@@ -4,6 +4,7 @@ import { ApiError } from '@/lib/api'
 import { itemImage } from '@/lib/images'
 import type { LibraryRef, LibraryType } from '@/api'
 import { useSetCrumbLabel, useSetCrumbLabels, type CrumbLabels } from '@/app/shell/crumbs'
+import { dateOf, wallClock, wallDate } from '@/app/pages/history/links'
 
 /**
  * Breadcrumb of an entity page: the name replaces the last crumb and the
@@ -25,12 +26,14 @@ export const isNotFound = (e: unknown) => e instanceof ApiError && e.status === 
 /** Media family of a library type. */
 export const libraryFamily = (t: LibraryType) => (t === 'movies' ? 'movie' : t === 'tvshows' ? 'series' : 'music') as 'movie' | 'series' | 'music'
 
-/** "20 nov. · 21:10" (year added when not the current one). */
+/**
+ * "20 nov. · 21:10" (year added when not the current one), in the server's wall clock like /history: the
+ * server writes times with its own offset, the browser may sit in another time zone.
+ */
 export function formatWhen(iso: string, locale = 'fr', now = new Date()): string {
-  const d = new Date(iso)
+  const d = dateOf(wallDate(iso))
   const day = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) }).format(d)
-  const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
-  return `${day} · ${time}`
+  return `${day} · ${wallClock(iso)}`
 }
 
 /** Share helper: part / whole, null when whole is 0. */
