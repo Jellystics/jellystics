@@ -64,14 +64,20 @@ func (s *Service) client() *jellyfin.Client {
 // credentials stored via configSetup (DB) are always used, regardless of
 // whether JF_HOST/JF_API_KEY env vars are set.
 func (s *Service) refreshClient(ctx context.Context) error {
+	_, err := s.refreshClientConfig(ctx)
+	return err
+}
+
+// refreshClientConfig is refreshClient, also returning the app config it read.
+func (s *Service) refreshClientConfig(ctx context.Context) (*models.AppConfig, error) {
 	cfg, err := s.repos.Config.Get(ctx)
 	if err != nil {
 		log.Printf("[sync] refreshClient: cannot read app config: %v", err)
-		return fmt.Errorf("cannot read app config: %w", err)
+		return nil, fmt.Errorf("cannot read app config: %w", err)
 	}
 	if cfg.JFHost == nil || *cfg.JFHost == "" {
 		log.Printf("[sync] refreshClient: Jellyfin host not configured in DB")
-		return fmt.Errorf("Jellyfin host not configured")
+		return nil, fmt.Errorf("Jellyfin host not configured")
 	}
 	apiKey := ""
 	if cfg.JFApiKey != nil {
@@ -80,12 +86,12 @@ func (s *Service) refreshClient(ctx context.Context) error {
 	s.jfMu.Lock()
 	defer s.jfMu.Unlock()
 	if s.jf != nil && s.jfHost == *cfg.JFHost && s.jfKey == apiKey {
-		return nil
+		return cfg, nil
 	}
 	log.Printf("[sync] refreshClient: using host=%s", *cfg.JFHost)
 	s.jf = jellyfin.NewClient(*cfg.JFHost, apiKey)
 	s.jfHost, s.jfKey = *cfg.JFHost, apiKey
-	return nil
+	return cfg, nil
 }
 
 // BroadcastSessions fetches live Jellyfin sessions and emits them to all WS clients.

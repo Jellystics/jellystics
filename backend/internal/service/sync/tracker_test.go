@@ -455,3 +455,56 @@ func TestTracker_ResumedPlayHeadFromCheckIn(t *testing.T) {
 		t.Errorf("paused session got head credit %d ms", wd.WatchedMs)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// untracked users
+
+func (d *driver) untrack(users string) {
+	d.t.Helper()
+	if err := d.db.Exec(`UPDATE app_config SET settings = CAST(? AS jsonb) WHERE "ID" = 1`, `{"ExcludedUsers":`+users+`}`).Error; err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func bobAt(sess, item string, posMs int64) jellyfin.SessionInfo {
+	s := movieAt(sess, item, posMs, false)
+	s.UserId, s.UserName = "user-2", "bob"
+	return s
+}
+
+// The "Untracked users" setting: their plays are neither tracked nor recorded.
+func TestTracker_UntrackedUserNotRecorded(t *testing.T) {
+	d := newDriver(t)
+	d.untrack(`["USER-1", 42]`) // any id case, non-string entries ignored
+	d.tick(0, movieAt("s1", "m1", 0, false), bobAt("s2", "m2", 0))
+	for i := 1; i <= 12; i++ {
+		d.tick(5, movieAt("s1", "m1", int64(i)*5000, false), bobAt("s2", "m2", int64(i)*5000))
+	}
+	var n int64
+	d.db.Raw(`SELECT count(*) FROM jf_activity_watchdog WHERE "Id" = 's1'`).Scan(&n)
+	if n != 0 {
+		t.Error("untracked user's session is in the watchdog")
+	}
+	d.tick(5)
+	p := d.plays()
+	if len(p) != 1 {
+		t.Fatalf("plays = %d, want only bob's", len(p))
+	}
+	if *p[0].UserId != "user-2" || *p[0].PlaybackDuration != 60 {
+		t.Errorf("play of %s for %d s, want user-2 for 60 s", *p[0].UserId, *p[0].PlaybackDuration)
+	}
+}
+
+// A user made untracked mid-play: the play in progress is dropped.
+func TestTracker_UserUntrackedMidPlayDropped(t *testing.T) {
+	d := newDriver(t)
+	d.tick(0, movieAt("s1", "m1", 0, false))
+	d.tick(5, movieAt("s1", "m1", 5000, false))
+	d.untrack(`["user-1"]`)
+	d.tick(5, movieAt("s1", "m1", 10000, false))
+	var n int64
+	d.db.Raw(`SELECT count(*) FROM jf_activity_watchdog`).Scan(&n)
+	if n != 0 || len(d.plays()) != 0 {
+		t.Errorf("watchdog rows = %d, plays = %d, want none", n, len(d.plays()))
+	}
+}

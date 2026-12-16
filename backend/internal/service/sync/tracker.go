@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/database/models"
@@ -572,9 +573,11 @@ func (s *Service) SessionTick(ctx context.Context) {
 	s.tickMu.Lock()
 	defer s.tickMu.Unlock()
 
-	if err := s.refreshClient(ctx); err != nil {
+	cfg, err := s.refreshClientConfig(ctx)
+	if err != nil {
 		return
 	}
+	untracked := untrackedUsers(cfg)
 	sessions, err := s.client().GetSessions(ctx)
 	if err != nil {
 		return // Jellyfin unreachable: keep state, never close plays on errors
@@ -602,7 +605,7 @@ func (s *Service) SessionTick(ctx context.Context) {
 
 	for _, sess := range sessions {
 		o, ok := observe(sess)
-		if !ok {
+		if !ok || untracked[normUserID(sess.UserId)] {
 			continue
 		}
 		live[sess.Id] = true
@@ -634,6 +637,11 @@ func (s *Service) SessionTick(ctx context.Context) {
 	}
 
 	for _, wd := range existing {
+		if !live[wd.Id] && wd.UserId != nil && untracked[normUserID(*wd.UserId)] {
+			// The user was made untracked during this play: drop it unrecorded.
+			_ = s.repos.Watchdog.Delete(ctx, wd.Id)
+			continue
+		}
 		if !live[wd.Id] {
 			c := closedPlay{wd: wd, tailBudgetMs: elapsedMs(&wd, now), deleteRow: true}
 			if ss, ok := listed[wd.Id]; ok && !ss.LastActivityDate.IsZero() {
@@ -699,6 +707,26 @@ func (s *Service) SessionTick(ctx context.Context) {
 		}
 	}
 }
+
+// untrackedUsers is the set of users whose playback is not recorded (the
+// "Untracked users" setting, settings.ExcludedUsers), by normUserID.
+func untrackedUsers(cfg *models.AppConfig) map[string]bool {
+	var st struct{ ExcludedUsers []any }
+	if cfg == nil || len(cfg.Settings) == 0 || json.Unmarshal(cfg.Settings, &st) != nil {
+		return nil
+	}
+	out := make(map[string]bool, len(st.ExcludedUsers))
+	for _, v := range st.ExcludedUsers {
+		if id, ok := v.(string); ok && id != "" {
+			out[normUserID(id)] = true
+		}
+	}
+	return out
+}
+
+// normUserID makes Jellyfin ids comparable whatever their format (dashed GUID
+// or 32 hex digits, any case).
+func normUserID(id string) string { return strings.ToLower(strings.ReplaceAll(id, "-", "")) }
 
 // pluginState reports whether the Jellystics plugin is healthy (its plays
 // are authoritative, the tracker must not write) and whether it has ever
