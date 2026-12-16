@@ -195,6 +195,66 @@ func TestTracker_SilentClientNotCounted(t *testing.T) {
 	}
 }
 
+// An event-only client (reports on start / pause / unpause only): a quick
+// pause and resume are two check-ins close together, but they must not make
+// it "periodic", or the rest of the play would be dropped as silent.
+func TestTracker_EventClientQuickPauseCountsWholePlay(t *testing.T) {
+	d := newDriver(t)
+	base := time.Date(2026, 11, 22, 20, 0, 0, 0, time.UTC)
+	mk := func(posMs int64, paused bool, checkIn, activity time.Time) jellyfin.SessionInfo {
+		s := movieAt("s1", "m1", posMs, paused)
+		s.LastPlaybackCheckIn = jellyfin.FlexTime{Time: checkIn}
+		s.LastActivityDate = jellyfin.FlexTime{Time: activity}
+		return s
+	}
+	d.tick(0, mk(0, false, base, base))                                         // start
+	d.tick(5, mk(5000, false, base, base.Add(5*time.Second)))                   // playing
+	d.tick(5, mk(6000, true, base.Add(6*time.Second), base.Add(6*time.Second))) // paused at 6 s
+	ci := base.Add(12 * time.Second)                                            // resumed at 12 s
+	now, pos := base.Add(15*time.Second), int64(9000)
+	d.tick(5, mk(pos, false, ci, now))
+	for i := 0; i < 120; i++ { // 10 min of play, no further client report
+		now, pos = now.Add(5*time.Second), pos+5000
+		d.tick(5, mk(pos, false, ci, now))
+	}
+	if d.watchdog("s1").PeriodicReporter {
+		t.Error("event-only client classified as periodic after a pause / resume")
+	}
+	d.tick(5)
+	if got := *d.plays()[0].PlaybackDuration; got < 600 {
+		t.Errorf("watched = %d s, want ~609 (the whole play)", got)
+	}
+}
+
+// The periodic classification belongs to a play: the next item starts over.
+func TestTracker_PeriodicNotInheritedOnItemSwitch(t *testing.T) {
+	d := newDriver(t)
+	base := time.Date(2026, 11, 22, 20, 0, 0, 0, time.UTC)
+	mk := func(item string, posMs int64, checkIn, activity time.Time) jellyfin.SessionInfo {
+		s := movieAt("s1", item, posMs, false)
+		s.LastPlaybackCheckIn = jellyfin.FlexTime{Time: checkIn}
+		s.LastActivityDate = jellyfin.FlexTime{Time: activity}
+		return s
+	}
+	pos := int64(0)
+	for i := 0; i <= 12; i++ { // check-in every 10 s for 60 s
+		el := 5.0
+		if i == 0 {
+			el = 0
+		}
+		d.tick(el, mk("m1", pos, base.Add(time.Duration(i/2*10)*time.Second), base.Add(time.Duration(i*5)*time.Second)))
+		pos += 5000
+	}
+	if !d.watchdog("s1").PeriodicReporter {
+		t.Fatal("client reporting every 10 s not classified as periodic")
+	}
+	sw := base.Add(65 * time.Second)
+	d.tick(5, mk("m2", 0, sw, sw))
+	if wd := d.watchdog("s1"); wd.PeriodicReporter || wd.RegularCheckIns != 0 {
+		t.Errorf("new item inherited periodic = %v, regular check-ins = %d", wd.PeriodicReporter, wd.RegularCheckIns)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // end of play
 

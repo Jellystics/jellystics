@@ -373,6 +373,7 @@ type JFActivityWatchdog struct {
 	LastCheckIn        *time.Time `gorm:"column:LastCheckIn"`
 	PeriodicReporter   bool       `gorm:"column:PeriodicReporter;not null;default:false"`
 	LastServerActivity *time.Time `gorm:"column:LastServerActivity"` // Jellyfin LastActivityDate at the last poll
+	RegularCheckIns    int        `gorm:"column:RegularCheckIns;not null;default:0"` // consecutive plain progress reports (migration 020)
 
 	// Playback capture fields (migration 011).
 	AudioStreamIndex    *int           `gorm:"column:AudioStreamIndex"`

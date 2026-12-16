@@ -56,7 +56,8 @@ const (
 
 	stepSlackMs       = 2000             // tolerance per step (1 s extrapolation granularity + poll jitter)
 	fallbackMaxStepMs = 15000            // cap per step when no position is available
-	periodicMaxGap    = 30 * time.Second // check-ins closer than this ⇒ client reports periodically
+	periodicMaxGap    = 30 * time.Second // check-ins closer than this may be periodic progress reports
+	periodicCheckIns  = 3                // consecutive plain progress reports ⇒ client reports periodically
 	silentClientAfter = 45 * time.Second // periodic client silent this long ⇒ stop counting
 	userDataTimeout   = 5 * time.Second
 
@@ -355,10 +356,19 @@ func accumulate(prev models.JFActivityWatchdog, o observation, now time.Time) mo
 	el := elapsedMs(&prev, now)
 	next := prev
 
-	// Does this client report progress periodically? (sticky per session)
-	if !o.checkIn.IsZero() && prev.LastCheckIn != nil && o.checkIn.After(*prev.LastCheckIn) &&
-		o.checkIn.Sub(*prev.LastCheckIn) <= periodicMaxGap {
-		next.PeriodicReporter = true
+	// Does this client report progress periodically? (sticky per play) Pause,
+	// unpause and seek reports are check-ins too, so an event-only client can
+	// send a few close together: only plain progress reports, several in a row,
+	// prove the client reports periodically.
+	if !o.checkIn.IsZero() && prev.LastCheckIn != nil && o.checkIn.After(*prev.LastCheckIn) {
+		if plainProgress(prev, o, el) {
+			next.RegularCheckIns = prev.RegularCheckIns + 1
+			if next.RegularCheckIns >= periodicCheckIns {
+				next.PeriodicReporter = true
+			}
+		} else {
+			next.RegularCheckIns = 0
+		}
 	}
 	silent := next.PeriodicReporter && !o.paused && o.silentFor > silentClientAfter
 
@@ -390,6 +400,25 @@ func accumulate(prev models.JFActivityWatchdog, o observation, now time.Time) mo
 		}
 	}
 	return next
+}
+
+// plainProgress reports whether the new check-in seen in this poll looks like
+// a periodic progress report: close to the previous one, playing at both polls
+// and the position advanced by the elapsed time (no pause or seek between).
+func plainProgress(prev models.JFActivityWatchdog, o observation, elMs int64) bool {
+	if o.checkIn.Sub(*prev.LastCheckIn) > periodicMaxGap {
+		return false
+	}
+	if o.paused || prev.IsPaused == nil || *prev.IsPaused {
+		return false
+	}
+	if o.pos != nil && prev.PlaybackDuration != nil {
+		d := (*o.pos - *prev.PlaybackDuration) / ticksPerMs
+		if d < elMs-stepSlackMs || d > elMs+stepSlackMs {
+			return false
+		}
+	}
+	return true
 }
 
 // headCreditMs is the playback time already elapsed when a play is first
@@ -425,7 +454,7 @@ func firstHead(o observation, sinceMs int64) int64 {
 }
 
 // newEntry starts tracking a new play.
-func newEntry(o observation, now time.Time, headMs int64, periodic bool) models.JFActivityWatchdog {
+func newEntry(o observation, now time.Time, headMs int64) models.JFActivityWatchdog {
 	s := o.sess
 	started := now.Add(-time.Duration(headMs) * time.Millisecond)
 	startedStr := started.Format("2006-01-02 15:04:05.000-07:00")
@@ -445,7 +474,6 @@ func newEntry(o observation, now time.Time, headMs int64, periodic bool) models.
 		PositionTicksStart:   o.pos,
 		WatchedMs:            headMs,
 		StartedAt:            &started,
-		PeriodicReporter:     periodic,
 	}
 	return e
 }
@@ -584,11 +612,11 @@ func (s *Service) SessionTick(ctx context.Context) {
 		isNew := true
 		switch {
 		case !had:
-			e = newEntry(o, now, firstHead(o, ms(PollInterval)), false)
+			e = newEntry(o, now, firstHead(o, ms(PollInterval)))
 		case prev.ItemId == nil:
 			// Row written by an older Jellystics version: close it, start fresh.
 			closed = append(closed, closedPlay{wd: prev})
-			e = newEntry(o, now, 0, false)
+			e = newEntry(o, now, 0)
 		case samePlay(&prev, o, now):
 			e = accumulate(prev, o, now)
 			isNew = false
@@ -596,7 +624,7 @@ func (s *Service) SessionTick(ctx context.Context) {
 			el := elapsedMs(&prev, now)
 			head := minI64(firstHead(o, el), el)
 			closed = append(closed, closedPlay{wd: prev, tailBudgetMs: el - head})
-			e = newEntry(o, now, head, prev.PeriodicReporter)
+			e = newEntry(o, now, head)
 		}
 		refresh(&e, o, now)
 		if isNew {

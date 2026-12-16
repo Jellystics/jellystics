@@ -388,7 +388,7 @@ func (r *watchdogRepo) Upsert(ctx context.Context, entries []models.JFActivityWa
 				"OriginalContainer", "RemoteEndPoint", "ServerId",
 				"WatchedSeconds", "LastTickAt",
 				"ItemId", "MediaType", "RunTimeTicks", "PositionTicksStart", "WatchedMs", "PausedMs",
-				"StartedAt", "LastCheckIn", "PeriodicReporter", "LastServerActivity",
+				"StartedAt", "LastCheckIn", "PeriodicReporter", "RegularCheckIns", "LastServerActivity",
 				"AudioStreamIndex", "AudioLanguage", "SubtitleStreamIndex", "SubtitleLanguage",
 				"TranscodeReasons", "Bitrate", "HwAccel", "VideoRange", "PauseCount", "IsRemote",
 			}),
