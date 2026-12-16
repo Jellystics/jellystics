@@ -107,7 +107,6 @@ func (h *Hub) Emit(event string, data any) {
 	}
 	h.mu.RUnlock()
 
-	log.Printf("[ws] Emit %s → %d client(s)", event, len(clients))
 	for _, c := range clients {
 		if !h.stillAuthorized(c) {
 			_ = c.write([]byte(`44{"message":"unauthorized"}`))

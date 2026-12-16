@@ -547,7 +547,7 @@ func (s *Service) SessionTick(ctx context.Context) {
 	if err := s.refreshClient(ctx); err != nil {
 		return
 	}
-	sessions, err := s.jf.GetSessions(ctx)
+	sessions, err := s.client().GetSessions(ctx)
 	if err != nil {
 		return // Jellyfin unreachable: keep state, never close plays on errors
 	}
@@ -696,7 +696,7 @@ func (s *Service) tailMs(ctx context.Context, wd models.JFActivityWatchdog, budg
 	}
 	cctx, cancel := context.WithTimeout(ctx, userDataTimeout)
 	defer cancel()
-	ud, err := s.jf.GetUserItemData(cctx, *wd.UserId, *wd.ItemId)
+	ud, err := s.client().GetUserItemData(cctx, *wd.UserId, *wd.ItemId)
 	if err != nil {
 		return 0, nil
 	}
