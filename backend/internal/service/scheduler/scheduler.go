@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"sync"
 
 	"github.com/Jellystics/Jellystics/internal/repository"
 	"github.com/Jellystics/Jellystics/internal/service/task"
@@ -30,11 +31,16 @@ var optionalDefaultCron = map[string]string{
 
 // Scheduler reads cron expressions from app_config and schedules tasks accordingly.
 type Scheduler struct {
-	repos      *repository.Container
-	runner     TaskRunner
+	repos  *repository.Container
+	runner TaskRunner
+
+	mu         sync.Mutex // guards c and background (Reload runs from HTTP handlers)
 	c          *cron.Cron
 	background []backgroundJob
 }
+
+// panicLogger reports job panics recovered by cron.Recover.
+var panicLogger = cron.PrintfLogger(log.Default())
 
 // backgroundJob is a lightweight recurring job (e.g. the Jellystics plugin
 // sync every 30 s). Unlike tasks it does not go through the task runner (no
@@ -48,6 +54,8 @@ type backgroundJob struct {
 // AddBackground registers a background job, scheduled on the next Start /
 // Reload. spec is a cron spec such as "@every 30s".
 func (s *Scheduler) AddBackground(name, spec string, fn func(context.Context)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.background = append(s.background, backgroundJob{name: name, spec: spec, fn: fn})
 }
 
@@ -58,8 +66,11 @@ func New(repos *repository.Container, runner TaskRunner) *Scheduler {
 // Start loads task settings from the DB and launches the cron scheduler.
 // Call this once at startup. Call Reload() to pick up settings changes at runtime.
 func (s *Scheduler) Start(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.stop()
-	s.c = cron.New()
+	// Recover: a panicking job must not crash the process.
+	s.c = cron.New(cron.WithChain(cron.Recover(panicLogger)))
 	s.scheduleBackground(ctx)
 
 	settings, err := s.loadTaskSettings(ctx)
@@ -95,6 +106,7 @@ func (s *Scheduler) Reload(ctx context.Context) {
 	s.Start(ctx)
 }
 
+// stop must be called with s.mu held.
 func (s *Scheduler) stop() {
 	if s.c != nil {
 		s.c.Stop()
@@ -109,7 +121,8 @@ func (s *Scheduler) scheduleBackground(ctx context.Context) {
 		}
 		fn := j.fn
 		// SkipIfStillRunning: a slow run (initial catch-up) never piles up.
-		job := cron.NewChain(cron.SkipIfStillRunning(cron.DiscardLogger)).Then(cron.FuncJob(func() {
+		// Recover inside it, or a panic would never release its run slot.
+		job := cron.NewChain(cron.SkipIfStillRunning(cron.DiscardLogger), cron.Recover(panicLogger)).Then(cron.FuncJob(func() {
 			fn(context.Background())
 		}))
 		if _, err := s.c.AddJob(j.spec, job); err != nil {
