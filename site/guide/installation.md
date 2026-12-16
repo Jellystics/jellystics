@@ -125,8 +125,9 @@ On a brand-new installation, open *Settings → Tasks* and save the schedule of 
 How sign-in works:
 
 - Jellystics signs you in against Jellyfin, then keeps a session tied to your Jellyfin token.
-- Every 5 minutes the session is checked against Jellyfin: if the token is revoked or you are no longer an administrator, the session ends.
-- Sessions unused for 30 days are revoked. *Log out* also revokes the Jellyfin token.
+- Like in Jellyfin, you stay signed in until you log out: the session never expires on its own. A long-lived HttpOnly cookie brings it back if the browser clears its storage (Safari does after 7 days without a visit).
+- Every 5 minutes the session is checked against Jellyfin: if the token is revoked or you are no longer an administrator, the session ends. Jellyfin or the database being briefly unreachable does not sign you out.
+- Sessions unused for 400 days are revoked. *Log out* also revokes the Jellyfin token.
 
 ## Reverse proxy
 

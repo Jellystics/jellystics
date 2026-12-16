@@ -26,7 +26,7 @@ it('clears the session on 401', async () => {
   setSession('tok', 'lea')
   const assign = vi.fn()
   Object.defineProperty(window, 'location', { value: { ...window.location, pathname: '/users', search: '?range=7d', assign }, writable: true, configurable: true })
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401 }))
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401, headers: { 'X-Jellystics-Auth': 'invalid' } }))
   await expect(apiFetch('/x')).rejects.toMatchObject({ status: 401 })
   expect(getToken()).toBeNull()
   expect(assign).toHaveBeenCalledWith('/login?next=%2Fusers%3Frange%3D7d')
@@ -45,7 +45,38 @@ it('setSession survives blocked storage', () => {
 it('does not redirect when already on /login', async () => {
   const assign = vi.fn()
   Object.defineProperty(window, 'location', { value: { ...window.location, pathname: '/login', search: '', assign }, writable: true, configurable: true })
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401 }))
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401, headers: { 'X-Jellystics-Auth': 'invalid' } }))
   await expect(apiFetch('/x')).rejects.toMatchObject({ status: 401 })
   expect(assign).not.toHaveBeenCalled()
+})
+
+it('keeps the session on a 401 that does not come from Jellystics (reverse proxy, SSO portal)', async () => {
+  setSession('tok', 'lea')
+  const assign = vi.fn()
+  Object.defineProperty(window, 'location', { value: { ...window.location, pathname: '/users', search: '', assign }, writable: true, configurable: true })
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401 }))
+  await expect(apiFetch('/x')).rejects.toMatchObject({ status: 401 })
+  expect(getToken()).toBe('tok')
+  expect(assign).not.toHaveBeenCalled()
+})
+
+it('keeps a token issued while the rejected request was in flight (login in another tab)', async () => {
+  setSession('old', 'lea')
+  const assign = vi.fn()
+  Object.defineProperty(window, 'location', { value: { ...window.location, pathname: '/users', search: '', assign }, writable: true, configurable: true })
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    setSession('new', 'lea')
+    return new Response('', { status: 401, headers: { 'X-Jellystics-Auth': 'invalid' } })
+  })
+  await expect(apiFetch('/x')).rejects.toMatchObject({ status: 401 })
+  expect(getToken()).toBe('new')
+  expect(assign).not.toHaveBeenCalled()
+})
+
+it('keeps the session in memory when storage is blocked', () => {
+  const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+  const get = vi.spyOn(Storage.prototype, 'getItem').mockReturnValue(null)
+  setSession('mem', 'lea')
+  expect(getToken()).toBe('mem')
+  set.mockRestore(); get.mockRestore()
 })

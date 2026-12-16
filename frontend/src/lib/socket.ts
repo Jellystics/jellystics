@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { io } from 'socket.io-client'
+import { apiFetch } from './api'
 import { getToken } from './auth'
 
 const socket = io('/', {
@@ -10,9 +11,17 @@ const socket = io('/', {
   },
 })
 
+const AUTH_RETRY_MS = 30_000
+let authRetry: ReturnType<typeof setTimeout> | undefined
 socket.on('connect_error', (err) => {
-  // Auth failure: stop the auto-reconnect loop (the next API 401 redirects to /login).
-  if (/unauthori[sz]ed|invalid token|jwt|forbidden|auth/i.test(err.message)) socket.disconnect()
+  if (!/unauthori[sz]ed|invalid token|jwt|forbidden|auth/i.test(err.message)) return
+  // Auth failure: stop the auto-reconnect loop, then ask the API. A session that is really over gets a 401 that
+  // redirects to /login; otherwise (a transient check failure) live updates come back.
+  socket.disconnect()
+  clearTimeout(authRetry)
+  authRetry = setTimeout(() => {
+    apiFetch('/auth/me').then(() => { if (getToken() && !socket.connected) socket.connect() }).catch(() => undefined)
+  }, AUTH_RETRY_MS)
 })
 
 export default socket

@@ -1,4 +1,4 @@
-import { ApiError, handleUnauthorized } from '@/lib/api'
+import { ApiError, handleUnauthorized, isSessionRejected } from '@/lib/api'
 import { getToken } from '@/lib/auth'
 
 /** Authenticated multipart upload (apiFetch only speaks JSON). */
@@ -11,7 +11,7 @@ export async function uploadFile<T>(path: string, file: File): Promise<T> {
   const text = await res.text()
   let data: unknown
   try { data = text ? JSON.parse(text) : undefined } catch { data = text }
-  if (res.status === 401) handleUnauthorized()
+  if (isSessionRejected(res)) handleUnauthorized(token)
   if (!res.ok) throw new ApiError(res.status, data)
   return data as T
 }
@@ -21,7 +21,7 @@ export async function downloadAuthed(path: string, filename: string): Promise<vo
   const headers: Record<string, string> = {}
   const token = getToken(); if (token) headers.Authorization = `Bearer ${token}`
   const res = await fetch(path, { headers })
-  if (res.status === 401) handleUnauthorized()
+  if (isSessionRejected(res)) handleUnauthorized(token)
   if (!res.ok) throw new ApiError(res.status, undefined)
   const url = URL.createObjectURL(await res.blob())
   const a = document.createElement('a')

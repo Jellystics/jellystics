@@ -14,6 +14,11 @@ import (
 // ErrUnauthorized is returned when Jellyfin rejects a token or credentials.
 var ErrUnauthorized = errors.New("jellyfin: unauthorized")
 
+// ErrForbidden is returned by GetMe on a 403. Unlike a 401 it does not prove
+// the token was revoked: Jellyfin answers 403 for a disabled user, but so do
+// reverse proxies, WAFs and rate limiters in front of it.
+var ErrForbidden = errors.New("jellyfin: forbidden")
+
 // DeviceInfo identifies the device a Jellyfin access token is issued to.
 // Jellyfin revokes any previous token for the same (user, DeviceId) pair on
 // login (SessionManager.GetAuthorizationToken), so every browser must use its
@@ -81,7 +86,8 @@ func (c *Client) AuthenticateUserOnDevice(ctx context.Context, username, passwor
 }
 
 // GetMe returns the user owning the given access token (GET /Users/Me).
-// Returns ErrUnauthorized when the token has been revoked or is invalid.
+// Returns ErrUnauthorized when the token has been revoked or is invalid, and
+// ErrForbidden on a 403.
 func (c *Client) GetMe(ctx context.Context, token string, dev DeviceInfo) (*User, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/Users/Me", nil)
 	if err != nil {
@@ -94,10 +100,12 @@ func (c *Client) GetMe(ctx context.Context, token string, dev DeviceInfo) (*User
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
 		return nil, ErrUnauthorized
-	}
-	if resp.StatusCode >= 400 {
+	case resp.StatusCode == http.StatusForbidden:
+		return nil, ErrForbidden
+	case resp.StatusCode >= 400:
 		return nil, fmt.Errorf("GET /Users/Me: status %d", resp.StatusCode)
 	}
 	var u User

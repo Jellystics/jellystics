@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -10,19 +11,34 @@ import (
 
 const claimsKey = "claims"
 
+// AuthHeader marks the 401s that mean "this session is over": the frontend
+// logs out only on those, not on a 401 from a reverse proxy or SSO portal in
+// front of Jellystics.
+const AuthHeader = "X-Jellystics-Auth"
+
+// Unauthorized aborts with a 401 that ends the browser session.
+func Unauthorized(c *gin.Context, msg string) {
+	c.Header(AuthHeader, "invalid")
+	c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": msg})
+}
+
 // Auth validates the Bearer JWT and its Jellyfin-backed session, then attaches
 // the claims to the context.
 func Auth(svc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		header := c.GetHeader("Authorization")
 		if !strings.HasPrefix(header, "Bearer ") {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing token"})
+			Unauthorized(c, "missing token")
 			return
 		}
 		token := strings.TrimPrefix(header, "Bearer ")
 		claims, err := svc.Authenticate(c.Request.Context(), token)
+		if errors.Is(err, auth.ErrAuthUnavailable) {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "session check unavailable, retry later"})
+			return
+		}
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+			Unauthorized(c, "invalid token")
 			return
 		}
 		c.Set(claimsKey, claims)
@@ -35,7 +51,7 @@ func AdminOnly() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims, ok := c.Get(claimsKey)
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
+			Unauthorized(c, "unauthenticated")
 			return
 		}
 		if !claims.(*auth.Claims).IsAdmin {

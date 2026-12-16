@@ -1,13 +1,17 @@
 package middleware_test
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/config"
+	"github.com/Jellystics/Jellystics/internal/database/models"
 	"github.com/Jellystics/Jellystics/internal/middleware"
+	"github.com/Jellystics/Jellystics/internal/repository"
 	"github.com/Jellystics/Jellystics/internal/service/auth"
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -150,5 +154,45 @@ func TestGetClaims_Nil(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	if got := middleware.GetClaims(c); got != nil {
 		t.Errorf("GetClaims = %+v, want nil", got)
+	}
+}
+
+// The frontend logs out only on 401s carrying the session header, not on a
+// 401 from a proxy or SSO portal in front of Jellystics.
+func TestAuth_UnauthorizedIsMarked(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/x", middleware.Auth(svc()), func(c *gin.Context) { c.Status(200) })
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if w.Code != http.StatusUnauthorized || w.Header().Get(middleware.AuthHeader) != "invalid" {
+		t.Errorf("status = %d, %s = %q; want 401 marked invalid", w.Code, middleware.AuthHeader, w.Header().Get(middleware.AuthHeader))
+	}
+}
+
+type downSessions struct{ repository.AuthSessionRepository }
+
+func (downSessions) Get(context.Context, string) (*models.AuthSession, error) {
+	return nil, errors.New("connection refused")
+}
+
+// A database outage answers 503, not a 401 that would log the user out.
+func TestAuth_DatabaseDownIs503(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := auth.New(&repository.Container{AuthSession: downSessions{}}, nil, &config.Config{JWTSecret: secret})
+	claims := auth.Claims{UserId: "u1", IsAdmin: true, SessionId: "sid"}
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.GET("/x", middleware.Auth(s), func(c *gin.Context) { c.Status(200) })
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get(middleware.AuthHeader) != "" {
+		t.Errorf("status = %d, %s = %q; want unmarked 503", w.Code, middleware.AuthHeader, w.Header().Get(middleware.AuthHeader))
 	}
 }

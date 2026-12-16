@@ -74,7 +74,7 @@ it('downloadHistoryCsv bounces to the login page on 401', async () => {
   setSession('tok', 'lea')
   const assign = vi.fn()
   Object.defineProperty(window, 'location', { value: { ...window.location, pathname: '/history', search: '', assign }, writable: true, configurable: true })
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401 }))
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401, headers: { 'X-Jellystics-Auth': 'invalid' } }))
   try {
     await expect(downloadHistoryCsv({ from: '2026-11-01' })).rejects.toThrow('HTTP 401')
     expect(getToken()).toBeNull()

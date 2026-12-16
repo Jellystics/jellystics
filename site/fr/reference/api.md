@@ -38,7 +38,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 | Groupe | Routes |
 |---|---|
-| Authentification | `POST /auth/jellyfin-login`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/isConfigured` (sert aussi de health check au conteneur) |
+| Authentification | `POST /auth/jellyfin-login`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/session`, `GET /auth/isConfigured` (sert aussi de health check au conteneur) |
 | Configuration | `GET /api/getconfig`, `POST /api/setconfig`, `GET/POST/DELETE /api/keys` |
 | Tâches | `GET /api/getTasks`, `POST /api/runTask/:name`, `GET /api/getTaskSettings`, `POST /api/setTaskSettings` |
 | Synchronisation | `POST /sync/full`, `POST /sync/libraries`, `POST /sync/users`, `GET /sync/status`, `POST /sync/importPlaybackBackup`, `POST /sync/fetchItem` |

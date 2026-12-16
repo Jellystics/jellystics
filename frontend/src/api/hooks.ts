@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { handleUnauthorized } from '@/lib/api'
+import { handleUnauthorized, isSessionRejected } from '@/lib/api'
 import { getToken } from '@/lib/auth'
 import { usePeriod } from '@/lib/useUrlState'
 import { get, seg, V2 } from './client'
@@ -103,7 +103,7 @@ export async function downloadHistoryCsv(params: QueryParams): Promise<void> {
   const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))
   const token = getToken()
   const res = await fetch(`${V2}/history.csv?${qs}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-  if (res.status === 401) handleUnauthorized()
+  if (isSessionRejected(res)) handleUnauthorized(token)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const blob = await res.blob()
   const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'history.csv'
