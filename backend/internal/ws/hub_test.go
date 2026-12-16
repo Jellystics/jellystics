@@ -343,3 +343,86 @@ func TestStillAuthorized_RevalidatesAfterInterval(t *testing.T) {
 		t.Fatal("revoked session must be rejected once the interval elapsed")
 	}
 }
+
+// dialUpgraded connects a WS client to srv and completes the EIO4 upgrade
+// handshake (2probe / 3probe / 5 / namespace ack).
+func dialUpgraded(t *testing.T, ctx context.Context, srv *httptest.Server) *websocket.Conn {
+	t.Helper()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/?transport=websocket"
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("websocket dial failed: %v", err)
+	}
+	if err := conn.Write(ctx, websocket.MessageText, []byte("2probe")); err != nil {
+		t.Fatalf("write 2probe: %v", err)
+	}
+	if _, data, err := conn.Read(ctx); err != nil || string(data) != "3probe" {
+		t.Fatalf("read 3probe: %q %v", data, err)
+	}
+	if err := conn.Write(ctx, websocket.MessageText, []byte("5")); err != nil {
+		t.Fatalf("write 5: %v", err)
+	}
+	if _, data, err := conn.Read(ctx); err != nil || !strings.HasPrefix(string(data), "40{") {
+		t.Fatalf("read namespace ack: %q %v", data, err)
+	}
+	return conn
+}
+
+// TestEmitDoesNotBlockOnStalledClient connects a client that never reads:
+// once the socket buffers fill, writes stall. Emit must give up after the
+// write timeout and drop the client instead of blocking its caller.
+func TestEmitDoesNotBlockOnStalledClient(t *testing.T) {
+	h := NewHub()
+	h.writeTimeout = 200 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(h.ServeHTTP))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn := dialUpgraded(t, ctx, srv)
+	defer conn.CloseNow()
+	if !waitForClients(h, 1, 2*time.Second) {
+		t.Fatal("client was not registered after handshake")
+	}
+
+	big := strings.Repeat("x", 1<<20)
+	for i := 0; i < 200; i++ {
+		done := make(chan struct{})
+		go func() {
+			h.Emit("Big", big)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Emit blocked on a client that never reads")
+		}
+		h.mu.RLock()
+		n := len(h.clients)
+		h.mu.RUnlock()
+		if n == 0 {
+			return // stalled client was dropped
+		}
+	}
+	t.Fatal("stalled client was never dropped")
+}
+
+// TestSilentClientIsDropped verifies a client that never answers pings (or
+// sends anything) is removed after the read timeout.
+func TestSilentClientIsDropped(t *testing.T) {
+	h := NewHub()
+	h.readTimeout = 200 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(h.ServeHTTP))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn := dialUpgraded(t, ctx, srv)
+	defer conn.CloseNow()
+	if !waitForClients(h, 1, 2*time.Second) {
+		t.Fatal("client was not registered after handshake")
+	}
+	if !waitForClients(h, 0, 3*time.Second) {
+		t.Fatal("silent client was not dropped after the read timeout")
+	}
+}

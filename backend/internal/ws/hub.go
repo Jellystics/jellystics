@@ -17,6 +17,15 @@ import (
 
 const pingInterval = 25 * time.Second
 
+const (
+	// defaultWriteTimeout bounds every write to a client so a peer whose
+	// connection silently died cannot block Emit (and the tracker calling it).
+	defaultWriteTimeout = 5 * time.Second
+	// defaultReadTimeout drops a client that sent nothing (not even a pong
+	// to our pings) for this long.
+	defaultReadTimeout = pingInterval + 20*time.Second
+)
+
 // Hub is a minimal Socket.IO v4 / Engine.IO v4 server.
 // It supports the EIO4 polling handshake + WebSocket upgrade and
 // lets callers broadcast Socket.IO events to all connected WS clients.
@@ -30,12 +39,16 @@ type Hub struct {
 	// authorize validates the token sent in the Socket.IO namespace connect
 	// packet. nil means every client is accepted (tests).
 	authorize func(token string) bool
+
+	// Overridable in tests.
+	writeTimeout, readTimeout time.Duration
 }
 
 type wsClient struct {
-	conn   *websocket.Conn
-	ctx    context.Context
-	cancel context.CancelFunc
+	conn         *websocket.Conn
+	ctx          context.Context
+	cancel       context.CancelFunc
+	writeTimeout time.Duration
 
 	// token is re-validated every reauthEvery so a logged-out or revoked
 	// session stops receiving live data.
@@ -57,8 +70,10 @@ type pollSession struct {
 
 func NewHub() *Hub {
 	h := &Hub{
-		clients:  make(map[*wsClient]struct{}),
-		sessions: make(map[string]*pollSession),
+		clients:      make(map[*wsClient]struct{}),
+		sessions:     make(map[string]*pollSession),
+		writeTimeout: defaultWriteTimeout,
+		readTimeout:  defaultReadTimeout,
 	}
 	go h.cleanupLoop()
 	return h
@@ -84,15 +99,22 @@ func (h *Hub) Emit(event string, data any) {
 	log.Printf("[ws] Emit %s → %d client(s)", event, len(clients))
 	for _, c := range clients {
 		if !h.stillAuthorized(c) {
-			_ = c.conn.Write(c.ctx, websocket.MessageText, []byte(`44{"message":"unauthorized"}`))
+			_ = c.write([]byte(`44{"message":"unauthorized"}`))
 			h.removeClient(c)
 			continue
 		}
-		if err := c.conn.Write(c.ctx, websocket.MessageText, raw); err != nil {
+		if err := c.write(raw); err != nil {
 			log.Printf("[ws] Emit %s write error (removing client): %v", event, err)
 			h.removeClient(c)
 		}
 	}
+}
+
+// write sends one text frame, giving up after writeTimeout.
+func (c *wsClient) write(p []byte) error {
+	ctx, cancel := context.WithTimeout(c.ctx, c.writeTimeout)
+	defer cancel()
+	return c.conn.Write(ctx, websocket.MessageText, p)
 }
 
 // ServeHTTP handles all /socket.io/ requests (polling + WS upgrade).
@@ -244,7 +266,7 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 		return
 	}
 
-	c := &wsClient{conn: conn, ctx: ctx, cancel: cancel, token: token, authedAt: time.Now()}
+	c := &wsClient{conn: conn, ctx: ctx, cancel: cancel, writeTimeout: h.writeTimeout, token: token, authedAt: time.Now()}
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
 	total := len(h.clients)
@@ -255,7 +277,9 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 	go func() {
 		defer h.removeClient(c)
 		for {
-			_, msg, err := conn.Read(ctx)
+			rctx, rcancel := context.WithTimeout(ctx, h.readTimeout)
+			_, msg, err := conn.Read(rctx)
+			rcancel()
 			if err != nil {
 				return
 			}
@@ -275,7 +299,8 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := conn.Write(ctx, websocket.MessageText, []byte("2")); err != nil {
+				if err := c.write([]byte("2")); err != nil {
+					h.removeClient(c)
 					return
 				}
 			}
