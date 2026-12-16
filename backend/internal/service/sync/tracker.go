@@ -674,14 +674,22 @@ func (s *Service) SessionTick(ctx context.Context) {
 		}
 	}
 
+	saved := true
 	if err := s.repos.Watchdog.Upsert(ctx, entries); err != nil {
 		log.Printf("[tracker] watchdog upsert failed: %v", err)
-	} else if s.notifier != nil {
-		// Only once the state is saved: a poll replayed after a failed write
-		// would otherwise notify the same start / stop twice.
-		sp := make([]startedPlay, 0, len(started))
-		for _, i := range started {
-			sp = append(sp, startedPlay{wd: entries[i], item: listed[entries[i].Id].NowPlayingItem})
+		saved = false
+	}
+	if s.notifier != nil {
+		// Closed plays are recorded above: their stop is notified even if the
+		// watchdog write failed (a gone session's row is deleted below, so a
+		// replay would never notify it). Starts only once the state is saved:
+		// a poll replayed after a failed write would notify them again, under
+		// a new play id.
+		var sp []startedPlay
+		if saved {
+			for _, i := range started {
+				sp = append(sp, startedPlay{wd: entries[i], item: listed[entries[i].Id].NowPlayingItem})
+			}
 		}
 		s.notifier.NotifyPlayback(playbackEvents(sp, closed))
 	}
