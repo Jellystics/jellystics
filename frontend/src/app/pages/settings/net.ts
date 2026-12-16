@@ -27,7 +27,7 @@ export async function downloadAuthed(path: string, filename: string): Promise<vo
   const a = document.createElement('a')
   a.href = url; a.download = filename
   document.body.appendChild(a); a.click(); document.body.removeChild(a)
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000) // Firefox and Safari start the download asynchronously
 }
 
 /** Server-provided error message when there is one. */
