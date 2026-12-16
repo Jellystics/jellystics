@@ -327,6 +327,21 @@ func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 	if err := s.repos.Season.Upsert(ctx, seasonMapped); err != nil {
 		return err
 	}
+	// The fetch above is all-or-nothing, so for every series of this library
+	// it returned seasons for, that list is complete: archive the rest.
+	seasonIds := make(map[string][]string)
+	for _, se := range seasonMapped {
+		if se.SeriesId != nil {
+			seasonIds[*se.SeriesId] = append(seasonIds[*se.SeriesId], se.Id)
+		}
+	}
+	for _, seriesId := range seriesIds {
+		if ids := seasonIds[seriesId]; len(ids) > 0 {
+			if err := s.repos.Season.ArchiveNotIn(ctx, seriesId, ids); err != nil {
+				return err
+			}
+		}
+	}
 
 	// Sync episodes
 	episodes, err := s.client().GetAllItems(ctx, libraryId, []string{"Episode"}, jellyfin.StandardFields)
@@ -344,6 +359,19 @@ func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 	}
 	if err := s.repos.Episode.Upsert(ctx, epMapped); err != nil {
 		return err
+	}
+	episodeIds := make(map[string][]string)
+	for _, ep := range epMapped {
+		if ep.SeriesId != nil {
+			episodeIds[*ep.SeriesId] = append(episodeIds[*ep.SeriesId], ep.Id)
+		}
+	}
+	for _, seriesId := range seriesIds {
+		if ids := episodeIds[seriesId]; len(ids) > 0 {
+			if err := s.repos.Episode.ArchiveNotIn(ctx, seriesId, ids); err != nil {
+				return err
+			}
+		}
 	}
 	return s.repos.ItemInfo.Upsert(ctx, epInfos)
 }
