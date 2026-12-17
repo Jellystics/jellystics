@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/database/models"
@@ -56,7 +57,8 @@ const (
 
 	stepSlackMs       = 2000             // tolerance per step (1 s extrapolation granularity + poll jitter)
 	fallbackMaxStepMs = 15000            // cap per step when no position is available
-	periodicMaxGap    = 30 * time.Second // check-ins closer than this ⇒ client reports periodically
+	periodicMaxGap    = 30 * time.Second // check-ins closer than this may be periodic progress reports
+	periodicCheckIns  = 3                // consecutive plain progress reports ⇒ client reports periodically
 	silentClientAfter = 45 * time.Second // periodic client silent this long ⇒ stop counting
 	userDataTimeout   = 5 * time.Second
 
@@ -355,10 +357,19 @@ func accumulate(prev models.JFActivityWatchdog, o observation, now time.Time) mo
 	el := elapsedMs(&prev, now)
 	next := prev
 
-	// Does this client report progress periodically? (sticky per session)
-	if !o.checkIn.IsZero() && prev.LastCheckIn != nil && o.checkIn.After(*prev.LastCheckIn) &&
-		o.checkIn.Sub(*prev.LastCheckIn) <= periodicMaxGap {
-		next.PeriodicReporter = true
+	// Does this client report progress periodically? (sticky per play) Pause,
+	// unpause and seek reports are check-ins too, so an event-only client can
+	// send a few close together: only plain progress reports, several in a row,
+	// prove the client reports periodically.
+	if !o.checkIn.IsZero() && prev.LastCheckIn != nil && o.checkIn.After(*prev.LastCheckIn) {
+		if plainProgress(prev, o, el) {
+			next.RegularCheckIns = prev.RegularCheckIns + 1
+			if next.RegularCheckIns >= periodicCheckIns {
+				next.PeriodicReporter = true
+			}
+		} else {
+			next.RegularCheckIns = 0
+		}
 	}
 	silent := next.PeriodicReporter && !o.paused && o.silentFor > silentClientAfter
 
@@ -390,6 +401,25 @@ func accumulate(prev models.JFActivityWatchdog, o observation, now time.Time) mo
 		}
 	}
 	return next
+}
+
+// plainProgress reports whether the new check-in seen in this poll looks like
+// a periodic progress report: close to the previous one, playing at both polls
+// and the position advanced by the elapsed time (no pause or seek between).
+func plainProgress(prev models.JFActivityWatchdog, o observation, elMs int64) bool {
+	if o.checkIn.Sub(*prev.LastCheckIn) > periodicMaxGap {
+		return false
+	}
+	if o.paused || prev.IsPaused == nil || *prev.IsPaused {
+		return false
+	}
+	if o.pos != nil && prev.PlaybackDuration != nil {
+		d := (*o.pos - *prev.PlaybackDuration) / ticksPerMs
+		if d < elMs-stepSlackMs || d > elMs+stepSlackMs {
+			return false
+		}
+	}
+	return true
 }
 
 // headCreditMs is the playback time already elapsed when a play is first
@@ -425,7 +455,7 @@ func firstHead(o observation, sinceMs int64) int64 {
 }
 
 // newEntry starts tracking a new play.
-func newEntry(o observation, now time.Time, headMs int64, periodic bool) models.JFActivityWatchdog {
+func newEntry(o observation, now time.Time, headMs int64) models.JFActivityWatchdog {
 	s := o.sess
 	started := now.Add(-time.Duration(headMs) * time.Millisecond)
 	startedStr := started.Format("2006-01-02 15:04:05.000-07:00")
@@ -445,7 +475,6 @@ func newEntry(o observation, now time.Time, headMs int64, periodic bool) models.
 		PositionTicksStart:   o.pos,
 		WatchedMs:            headMs,
 		StartedAt:            &started,
-		PeriodicReporter:     periodic,
 	}
 	return e
 }
@@ -544,10 +573,12 @@ func (s *Service) SessionTick(ctx context.Context) {
 	s.tickMu.Lock()
 	defer s.tickMu.Unlock()
 
-	if err := s.refreshClient(ctx); err != nil {
+	cfg, err := s.refreshClientConfig(ctx)
+	if err != nil {
 		return
 	}
-	sessions, err := s.jf.GetSessions(ctx)
+	untracked := untrackedUsers(cfg)
+	sessions, err := s.client().GetSessions(ctx)
 	if err != nil {
 		return // Jellyfin unreachable: keep state, never close plays on errors
 	}
@@ -574,7 +605,7 @@ func (s *Service) SessionTick(ctx context.Context) {
 
 	for _, sess := range sessions {
 		o, ok := observe(sess)
-		if !ok {
+		if !ok || untracked[normUserID(sess.UserId)] {
 			continue
 		}
 		live[sess.Id] = true
@@ -584,11 +615,11 @@ func (s *Service) SessionTick(ctx context.Context) {
 		isNew := true
 		switch {
 		case !had:
-			e = newEntry(o, now, firstHead(o, ms(PollInterval)), false)
+			e = newEntry(o, now, firstHead(o, ms(PollInterval)))
 		case prev.ItemId == nil:
 			// Row written by an older Jellystics version: close it, start fresh.
 			closed = append(closed, closedPlay{wd: prev})
-			e = newEntry(o, now, 0, false)
+			e = newEntry(o, now, 0)
 		case samePlay(&prev, o, now):
 			e = accumulate(prev, o, now)
 			isNew = false
@@ -596,7 +627,7 @@ func (s *Service) SessionTick(ctx context.Context) {
 			el := elapsedMs(&prev, now)
 			head := minI64(firstHead(o, el), el)
 			closed = append(closed, closedPlay{wd: prev, tailBudgetMs: el - head})
-			e = newEntry(o, now, head, prev.PeriodicReporter)
+			e = newEntry(o, now, head)
 		}
 		refresh(&e, o, now)
 		if isNew {
@@ -606,6 +637,11 @@ func (s *Service) SessionTick(ctx context.Context) {
 	}
 
 	for _, wd := range existing {
+		if !live[wd.Id] && wd.UserId != nil && untracked[normUserID(*wd.UserId)] {
+			// The user was made untracked during this play: drop it unrecorded.
+			_ = s.repos.Watchdog.Delete(ctx, wd.Id)
+			continue
+		}
 		if !live[wd.Id] {
 			c := closedPlay{wd: wd, tailBudgetMs: elapsedMs(&wd, now), deleteRow: true}
 			if ss, ok := listed[wd.Id]; ok && !ss.LastActivityDate.IsZero() {
@@ -646,14 +682,22 @@ func (s *Service) SessionTick(ctx context.Context) {
 		}
 	}
 
+	saved := true
 	if err := s.repos.Watchdog.Upsert(ctx, entries); err != nil {
 		log.Printf("[tracker] watchdog upsert failed: %v", err)
-	} else if s.notifier != nil {
-		// Only once the state is saved: a poll replayed after a failed write
-		// would otherwise notify the same start / stop twice.
-		sp := make([]startedPlay, 0, len(started))
-		for _, i := range started {
-			sp = append(sp, startedPlay{wd: entries[i], item: listed[entries[i].Id].NowPlayingItem})
+		saved = false
+	}
+	if s.notifier != nil {
+		// Closed plays are recorded above: their stop is notified even if the
+		// watchdog write failed (a gone session's row is deleted below, so a
+		// replay would never notify it). Starts only once the state is saved:
+		// a poll replayed after a failed write would notify them again, under
+		// a new play id.
+		var sp []startedPlay
+		if saved {
+			for _, i := range started {
+				sp = append(sp, startedPlay{wd: entries[i], item: listed[entries[i].Id].NowPlayingItem})
+			}
 		}
 		s.notifier.NotifyPlayback(playbackEvents(sp, closed))
 	}
@@ -663,6 +707,26 @@ func (s *Service) SessionTick(ctx context.Context) {
 		}
 	}
 }
+
+// untrackedUsers is the set of users whose playback is not recorded (the
+// "Untracked users" setting, settings.ExcludedUsers), by normUserID.
+func untrackedUsers(cfg *models.AppConfig) map[string]bool {
+	var st struct{ ExcludedUsers []any }
+	if cfg == nil || len(cfg.Settings) == 0 || json.Unmarshal(cfg.Settings, &st) != nil {
+		return nil
+	}
+	out := make(map[string]bool, len(st.ExcludedUsers))
+	for _, v := range st.ExcludedUsers {
+		if id, ok := v.(string); ok && id != "" {
+			out[normUserID(id)] = true
+		}
+	}
+	return out
+}
+
+// normUserID makes Jellyfin ids comparable whatever their format (dashed GUID
+// or 32 hex digits, any case).
+func normUserID(id string) string { return strings.ToLower(strings.ReplaceAll(id, "-", "")) }
 
 // pluginState reports whether the Jellystics plugin is healthy (its plays
 // are authoritative, the tracker must not write) and whether it has ever
@@ -696,7 +760,7 @@ func (s *Service) tailMs(ctx context.Context, wd models.JFActivityWatchdog, budg
 	}
 	cctx, cancel := context.WithTimeout(ctx, userDataTimeout)
 	defer cancel()
-	ud, err := s.jf.GetUserItemData(cctx, *wd.UserId, *wd.ItemId)
+	ud, err := s.client().GetUserItemData(cctx, *wd.UserId, *wd.ItemId)
 	if err != nil {
 		return 0, nil
 	}

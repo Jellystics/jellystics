@@ -3,7 +3,10 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Jellystics/Jellystics/internal/database/models"
 	"github.com/Jellystics/Jellystics/internal/repository"
@@ -202,5 +205,63 @@ func TestBackgroundJobs_EnabledByDefault(t *testing.T) {
 	}
 	if !s.backgroundDisabled(ctx, "Jellystics Plugin Sync") {
 		t.Fatal("explicit enabled=false must disable the job")
+	}
+}
+
+// TestReload_Concurrent reloads from several goroutines (as concurrent
+// settings saves do); run with -race. Exactly one cron instance must remain.
+func TestReload_Concurrent(t *testing.T) {
+	s, db := newScheduler(t)
+	s.AddBackground("Jellystics Plugin Sync", "@every 30s", func(context.Context) {})
+	seedSettings(t, db, `{"Tasks":{}}`)
+	ctx := context.Background()
+	s.Start(ctx)
+	defer func() {
+		s.mu.Lock()
+		s.stop()
+		s.mu.Unlock()
+	}()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.Reload(ctx)
+		}()
+	}
+	wg.Wait()
+
+	s.mu.Lock()
+	n := len(s.c.Entries())
+	s.mu.Unlock()
+	if n != 2 { // Full Sync + background job
+		t.Fatalf("entries = %d, want 2", n)
+	}
+}
+
+// TestBackgroundJob_PanicIsRecovered verifies a panicking job neither crashes
+// the process nor stops being scheduled.
+func TestBackgroundJob_PanicIsRecovered(t *testing.T) {
+	s, db := newScheduler(t)
+	var runs atomic.Int32
+	s.AddBackground("Panicky", "@every 1s", func(context.Context) {
+		runs.Add(1)
+		panic("boom")
+	})
+	seedSettings(t, db, `{}`)
+	s.Start(context.Background())
+	defer func() {
+		s.mu.Lock()
+		s.stop()
+		s.mu.Unlock()
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for runs.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("runs = %d, want the job to keep running after a panic", runs.Load())
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

@@ -54,3 +54,9 @@ it('rolls over past midnight', () => {
     expect(result.current[0].from).toBe('2026-11-23')
   } finally { vi.useRealTimers() }
 })
+
+it('goes back to the first page when the period changes', () => {
+  const { result } = renderHook(() => ({ p: usePeriod(), loc: useLocation() }), { wrapper: wrap('/history?range=30d&page=8&user=lea') })
+  act(() => result.current.p[1]({ preset: '7d' }))
+  expect(result.current.loc.search).toBe('?user=lea&range=7d')
+})

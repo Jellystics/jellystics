@@ -11,6 +11,7 @@ import (
 	"github.com/Jellystics/Jellystics/internal/middleware"
 	"github.com/Jellystics/Jellystics/internal/repository"
 	"github.com/Jellystics/Jellystics/internal/service"
+	authsvc "github.com/Jellystics/Jellystics/internal/service/auth"
 	"github.com/Jellystics/Jellystics/internal/service/scheduler"
 	"github.com/Jellystics/Jellystics/internal/ws"
 	"github.com/gin-gonic/gin"
@@ -51,9 +52,11 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	// ── Socket.IO (public) ────────────────────────────────────────────────────
 	// Must be registered before NoRoute SPA fallback.
 	// Only clients presenting a valid session token receive events.
+	// A session that cannot be checked right now (database down) keeps its
+	// socket: the signature was verified and the next check retries.
 	hub.SetAuthorizer(func(token string) bool {
 		_, err := svcs.Auth.Authenticate(context.Background(), token)
-		return err == nil
+		return err == nil || errors.Is(err, authsvc.ErrAuthUnavailable)
 	})
 	r.Any("/socket.io/*path", func(c *gin.Context) {
 		hub.ServeHTTP(c.Writer, c.Request)
@@ -83,6 +86,7 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	}
 	r.POST("/auth/logout", middleware.Auth(svcs.Auth), frontAuthH.Logout)
 	r.GET("/auth/me", middleware.Auth(svcs.Auth), frontAuthH.Me)
+	r.GET("/auth/session", frontAuthH.Session)
 
 	// ── « Mes statistiques » (plugin relay) ───────────────────────────────────
 	// Plugin shared secret + forwarded Jellyfin user; no session auth.

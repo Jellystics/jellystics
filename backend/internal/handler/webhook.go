@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/Jellystics/Jellystics/internal/service"
 	webhooksvc "github.com/Jellystics/Jellystics/internal/service/webhook"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type WebhookHandler struct{ svcs *service.Container }
@@ -56,10 +58,23 @@ func (h *WebhookHandler) Create(c *gin.Context) {
 
 // PUT /webhooks/:id
 func (h *WebhookHandler) Update(c *gin.Context) {
-	id, _ := strconv.Atoi(c.Param("id"))
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid webhook id"})
+		return
+	}
 	var wh models.Webhook
 	if err := c.ShouldBindJSON(&wh); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	// Save would INSERT when the row is missing; refuse to resurrect it.
+	if _, err := h.svcs.Webhook.GetByID(c.Request.Context(), id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	wh.Id = id

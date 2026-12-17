@@ -126,7 +126,9 @@ Fonctionnement de la connexion :
 
 - Jellystics vous authentifie auprès de Jellyfin, puis conserve une session liée à votre jeton Jellyfin.
 - Toutes les 5 minutes, la session est vérifiée auprès de Jellyfin : si le jeton est révoqué ou si vous n'êtes plus administrateur, la session prend fin.
-- Les sessions inutilisées pendant 30 jours sont révoquées. *Se déconnecter* révoque aussi le jeton Jellyfin.
+- Comme dans Jellyfin, vous restez connecté jusqu'à la déconnexion : la session n'expire pas d'elle-même. Un cookie HttpOnly de longue durée la restaure si le navigateur vide son stockage (Safari le fait après 7 jours sans visite).
+- Une indisponibilité passagère de Jellyfin ou de la base de données ne vous déconnecte pas.
+- Les sessions inutilisées pendant 400 jours sont révoquées. *Se déconnecter* révoque aussi le jeton Jellyfin.
 
 ## Reverse proxy {#reverse-proxy}
 

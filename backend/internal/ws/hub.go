@@ -17,6 +17,24 @@ import (
 
 const pingInterval = 25 * time.Second
 
+const (
+	// defaultWriteTimeout bounds every write to a client so a peer whose
+	// connection silently died cannot block Emit (and the tracker calling it).
+	defaultWriteTimeout = 5 * time.Second
+	// defaultReadTimeout drops a client that sent nothing (not even a pong
+	// to our pings) for this long.
+	defaultReadTimeout = pingInterval + 20*time.Second
+	// defaultHandshakeTimeout bounds the WS upgrade exchange, which runs
+	// before any auth check.
+	defaultHandshakeTimeout = 10 * time.Second
+
+	// Polling sessions that never authenticated are evicted after
+	// unauthedSessionTTL, the others after sessionTTL.
+	unauthedSessionTTL = 30 * time.Second
+	sessionTTL         = 10 * time.Minute
+	cleanupInterval    = 15 * time.Second
+)
+
 // Hub is a minimal Socket.IO v4 / Engine.IO v4 server.
 // It supports the EIO4 polling handshake + WebSocket upgrade and
 // lets callers broadcast Socket.IO events to all connected WS clients.
@@ -30,12 +48,16 @@ type Hub struct {
 	// authorize validates the token sent in the Socket.IO namespace connect
 	// packet. nil means every client is accepted (tests).
 	authorize func(token string) bool
+
+	// Overridable in tests.
+	writeTimeout, readTimeout, handshakeTimeout time.Duration
 }
 
 type wsClient struct {
-	conn   *websocket.Conn
-	ctx    context.Context
-	cancel context.CancelFunc
+	conn         *websocket.Conn
+	ctx          context.Context
+	cancel       context.CancelFunc
+	writeTimeout time.Duration
 
 	// token is re-validated every reauthEvery so a logged-out or revoked
 	// session stops receiving live data.
@@ -57,8 +79,12 @@ type pollSession struct {
 
 func NewHub() *Hub {
 	h := &Hub{
-		clients:  make(map[*wsClient]struct{}),
-		sessions: make(map[string]*pollSession),
+		clients:      make(map[*wsClient]struct{}),
+		sessions:     make(map[string]*pollSession),
+		writeTimeout: defaultWriteTimeout,
+		readTimeout:  defaultReadTimeout,
+
+		handshakeTimeout: defaultHandshakeTimeout,
 	}
 	go h.cleanupLoop()
 	return h
@@ -81,18 +107,24 @@ func (h *Hub) Emit(event string, data any) {
 	}
 	h.mu.RUnlock()
 
-	log.Printf("[ws] Emit %s → %d client(s)", event, len(clients))
 	for _, c := range clients {
 		if !h.stillAuthorized(c) {
-			_ = c.conn.Write(c.ctx, websocket.MessageText, []byte(`44{"message":"unauthorized"}`))
+			_ = c.write([]byte(`44{"message":"unauthorized"}`))
 			h.removeClient(c)
 			continue
 		}
-		if err := c.conn.Write(c.ctx, websocket.MessageText, raw); err != nil {
+		if err := c.write(raw); err != nil {
 			log.Printf("[ws] Emit %s write error (removing client): %v", event, err)
 			h.removeClient(c)
 		}
 	}
+}
+
+// write sends one text frame, giving up after writeTimeout.
+func (c *wsClient) write(p []byte) error {
+	ctx, cancel := context.WithTimeout(c.ctx, c.writeTimeout)
+	defer cancel()
+	return c.conn.Write(ctx, websocket.MessageText, p)
 }
 
 // ServeHTTP handles all /socket.io/ requests (polling + WS upgrade).
@@ -187,23 +219,27 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 	// r.Context() is cancelled when the gin handler returns, which would
 	// immediately kill the WS connection.
 	ctx, cancel := context.WithCancel(context.Background())
+	// The handshake runs before any auth: bound it so an idle peer cannot
+	// hold the connection open.
+	hctx, hcancel := context.WithTimeout(ctx, h.handshakeTimeout)
+	defer hcancel()
 
 	// EIO4 upgrade handshake:
 	//   client → "2probe"
 	//   server → "3probe"
 	//   client → "5" (upgrade complete)
-	_, data, err := conn.Read(ctx)
+	_, data, err := conn.Read(hctx)
 	if err != nil || string(data) != "2probe" {
 		cancel()
 		conn.CloseNow()
 		return
 	}
-	if err := conn.Write(ctx, websocket.MessageText, []byte("3probe")); err != nil {
+	if err := conn.Write(hctx, websocket.MessageText, []byte("3probe")); err != nil {
 		cancel()
 		conn.CloseNow()
 		return
 	}
-	_, data, err = conn.Read(ctx)
+	_, data, err = conn.Read(hctx)
 	if err != nil || string(data) != "5" {
 		cancel()
 		conn.CloseNow()
@@ -220,7 +256,7 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 			ps.mu.Unlock()
 		}
 		if ps == nil || !ps.isAuthed() {
-			_ = conn.Write(ctx, websocket.MessageText, []byte(`44{"message":"unauthorized"}`))
+			_ = conn.Write(hctx, websocket.MessageText, []byte(`44{"message":"unauthorized"}`))
 			cancel()
 			conn.Close(websocket.StatusPolicyViolation, "unauthorized")
 			return
@@ -238,13 +274,13 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 	// its "connect" event and register event listeners. Bare "40" is insufficient.
 	newSID := uuid.New().String()
 	nsAck := fmt.Sprintf(`40{"sid":%q}`, newSID)
-	if err := conn.Write(ctx, websocket.MessageText, []byte(nsAck)); err != nil {
+	if err := conn.Write(hctx, websocket.MessageText, []byte(nsAck)); err != nil {
 		cancel()
 		conn.CloseNow()
 		return
 	}
 
-	c := &wsClient{conn: conn, ctx: ctx, cancel: cancel, token: token, authedAt: time.Now()}
+	c := &wsClient{conn: conn, ctx: ctx, cancel: cancel, writeTimeout: h.writeTimeout, token: token, authedAt: time.Now()}
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
 	total := len(h.clients)
@@ -255,7 +291,9 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 	go func() {
 		defer h.removeClient(c)
 		for {
-			_, msg, err := conn.Read(ctx)
+			rctx, rcancel := context.WithTimeout(ctx, h.readTimeout)
+			_, msg, err := conn.Read(rctx)
+			rcancel()
 			if err != nil {
 				return
 			}
@@ -275,7 +313,8 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := conn.Write(ctx, websocket.MessageText, []byte("2")); err != nil {
+				if err := c.write([]byte("2")); err != nil {
+					h.removeClient(c)
 					return
 				}
 			}
@@ -302,17 +341,23 @@ func (h *Hub) getSession(sid string) *pollSession {
 
 // cleanupLoop removes stale polling sessions periodically.
 func (h *Hub) cleanupLoop() {
-	ticker := time.NewTicker(5 * time.Minute)
+	ticker := time.NewTicker(cleanupInterval)
 	defer ticker.Stop()
 	for range ticker.C {
-		cutoff := time.Now().Add(-10 * time.Minute)
-		h.sessionMu.Lock()
-		for sid, sess := range h.sessions {
-			if sess.createdAt.Before(cutoff) {
-				delete(h.sessions, sid)
-			}
+		h.purgeSessions(time.Now())
+	}
+}
+
+// purgeSessions drops polling sessions that never authenticated within
+// unauthedSessionTTL, and every session older than sessionTTL.
+func (h *Hub) purgeSessions(now time.Time) {
+	h.sessionMu.Lock()
+	defer h.sessionMu.Unlock()
+	for sid, sess := range h.sessions {
+		age := now.Sub(sess.createdAt)
+		if age > sessionTTL || (age > unauthedSessionTTL && !sess.isAuthed()) {
+			delete(h.sessions, sid)
 		}
-		h.sessionMu.Unlock()
 	}
 }
 

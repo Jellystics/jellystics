@@ -99,9 +99,10 @@ func (s *Service) Fire(ctx context.Context, eventType string, data map[string]an
 		if err := fireHTTP(ctx, hook.Url, payload); err != nil {
 			errs = append(errs, fmt.Errorf("webhook %d: %w", hook.Id, err))
 		} else {
-			now := time.Now()
-			hook.LastTriggered = &now
-			_ = s.repos.Webhook.Update(ctx, hook)
+			// Touch only last_triggered: a full Save of the row read before the
+			// HTTP call would revert concurrent edits and re-insert a webhook
+			// deleted in the meantime.
+			_ = s.repos.Webhook.SetLastTriggered(ctx, hook.Id, time.Now())
 		}
 	}
 	return errs

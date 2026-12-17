@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/config"
+	"github.com/Jellystics/Jellystics/internal/database/models"
 	"github.com/Jellystics/Jellystics/internal/repository"
 	"github.com/Jellystics/Jellystics/internal/testutil"
 )
@@ -23,6 +24,10 @@ type fakeJellyfin struct {
 	admin    bool
 	down     bool
 	lastAuth string // Authorization header of the last login
+
+	forbidden bool // /Users/Me answers 403 (disabled user, or a WAF in front)
+	disabled  bool // user disabled, as seen with the API key on /Users
+	meCalls   int
 }
 
 func (f *fakeJellyfin) handler() http.Handler {
@@ -54,11 +59,24 @@ func (f *fakeJellyfin) handler() http.Handler {
 				"User":        map[string]any{"Id": "u1", "Name": body["Username"], "Policy": map[string]any{"IsAdministrator": f.admin}},
 			})
 		case "/Users/Me":
+			f.meCalls++
+			if f.forbidden {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			if !f.tokens[token] {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"Id": "u1", "Name": "alice", "Policy": map[string]any{"IsAdministrator": f.admin}})
+		case "/Users":
+			if token != "api-key" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"Id": "U1", "Name": "alice", "Policy": map[string]any{"IsAdministrator": f.admin, "IsDisabled": f.disabled}},
+			})
 		case "/Sessions/Logout":
 			delete(f.tokens, token)
 			w.WriteHeader(http.StatusNoContent)
@@ -81,8 +99,9 @@ func setup(t *testing.T) (*Service, *fakeJellyfin, *time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := srv.URL
+	host, key := srv.URL, "api-key"
 	cfg.JFHost = &host
+	cfg.JFApiKey = &key
 	if err := repos.Config.Save(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -197,5 +216,75 @@ func TestPruneIdleSessions_RevokesAbandonedTokens(t *testing.T) {
 	}
 	if _, err := svc.Authenticate(ctx, tok); err == nil {
 		t.Error("pruned session still accepted")
+	}
+}
+
+// A 403 can come from a reverse proxy or WAF: the session ends only when the
+// API key confirms the user is disabled.
+func TestAuthenticate_ForbiddenIsConfirmedWithApiKey(t *testing.T) {
+	svc, fj, clock := setup(t)
+	ctx := context.Background()
+	tok, _ := svc.Login(ctx, "alice", "good", "d1", "")
+
+	fj.forbidden = true
+	*clock = clock.Add(revalidateEvery + time.Second)
+	if _, err := svc.Authenticate(ctx, tok); err != nil {
+		t.Fatalf("403 for an active admin must keep the session: %v", err)
+	}
+
+	fj.disabled = true
+	*clock = clock.Add(revalidateEvery + time.Second)
+	if _, err := svc.Authenticate(ctx, tok); !errors.Is(err, ErrNotAdmin) {
+		t.Fatalf("disabled user: err = %v, want ErrNotAdmin", err)
+	}
+	fj.forbidden, fj.disabled = false, false
+	if _, err := svc.Authenticate(ctx, tok); !errors.Is(err, ErrSessionExpired) {
+		t.Fatalf("session of a disabled user must be gone: err = %v", err)
+	}
+}
+
+// A dashboard load fires many requests at once: Jellyfin is asked once.
+func TestAuthenticate_ConcurrentRevalidationAsksJellyfinOnce(t *testing.T) {
+	svc, fj, clock := setup(t)
+	ctx := context.Background()
+	tok, _ := svc.Login(ctx, "alice", "good", "d1", "")
+	*clock = clock.Add(revalidateEvery + time.Second)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := svc.Authenticate(ctx, tok); err != nil {
+				t.Errorf("Authenticate: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	fj.mu.Lock()
+	defer fj.mu.Unlock()
+	if fj.meCalls > 2 { // 1 in the ideal case; a late goroutine may start a second check
+		t.Errorf("Jellyfin asked %d times, want 1", fj.meCalls)
+	}
+}
+
+func TestSessionMaxIdle_IsLong(t *testing.T) {
+	if SessionMaxIdle < 365*24*time.Hour {
+		t.Errorf("SessionMaxIdle = %v: sessions must last like Jellyfin's", SessionMaxIdle)
+	}
+}
+
+// brokenSessions fails like a database that is restarting.
+type brokenSessions struct{ repository.AuthSessionRepository }
+
+func (brokenSessions) Get(context.Context, string) (*models.AuthSession, error) {
+	return nil, errors.New("dial tcp: connection refused")
+}
+
+func TestAuthenticate_DatabaseDownKeepsSession(t *testing.T) {
+	svc := New(&repository.Container{AuthSession: brokenSessions{}}, nil, &config.Config{JWTSecret: "s"})
+	tok, _ := svc.sign(Claims{UserId: "u1", IsAdmin: true, SessionId: "sid"})
+	if _, err := svc.Authenticate(context.Background(), tok); !errors.Is(err, ErrAuthUnavailable) {
+		t.Fatalf("err = %v, want ErrAuthUnavailable", err)
 	}
 }

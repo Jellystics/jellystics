@@ -195,6 +195,66 @@ func TestTracker_SilentClientNotCounted(t *testing.T) {
 	}
 }
 
+// An event-only client (reports on start / pause / unpause only): a quick
+// pause and resume are two check-ins close together, but they must not make
+// it "periodic", or the rest of the play would be dropped as silent.
+func TestTracker_EventClientQuickPauseCountsWholePlay(t *testing.T) {
+	d := newDriver(t)
+	base := time.Date(2026, 11, 22, 20, 0, 0, 0, time.UTC)
+	mk := func(posMs int64, paused bool, checkIn, activity time.Time) jellyfin.SessionInfo {
+		s := movieAt("s1", "m1", posMs, paused)
+		s.LastPlaybackCheckIn = jellyfin.FlexTime{Time: checkIn}
+		s.LastActivityDate = jellyfin.FlexTime{Time: activity}
+		return s
+	}
+	d.tick(0, mk(0, false, base, base))                                         // start
+	d.tick(5, mk(5000, false, base, base.Add(5*time.Second)))                   // playing
+	d.tick(5, mk(6000, true, base.Add(6*time.Second), base.Add(6*time.Second))) // paused at 6 s
+	ci := base.Add(12 * time.Second)                                            // resumed at 12 s
+	now, pos := base.Add(15*time.Second), int64(9000)
+	d.tick(5, mk(pos, false, ci, now))
+	for i := 0; i < 120; i++ { // 10 min of play, no further client report
+		now, pos = now.Add(5*time.Second), pos+5000
+		d.tick(5, mk(pos, false, ci, now))
+	}
+	if d.watchdog("s1").PeriodicReporter {
+		t.Error("event-only client classified as periodic after a pause / resume")
+	}
+	d.tick(5)
+	if got := *d.plays()[0].PlaybackDuration; got < 600 {
+		t.Errorf("watched = %d s, want ~609 (the whole play)", got)
+	}
+}
+
+// The periodic classification belongs to a play: the next item starts over.
+func TestTracker_PeriodicNotInheritedOnItemSwitch(t *testing.T) {
+	d := newDriver(t)
+	base := time.Date(2026, 11, 22, 20, 0, 0, 0, time.UTC)
+	mk := func(item string, posMs int64, checkIn, activity time.Time) jellyfin.SessionInfo {
+		s := movieAt("s1", item, posMs, false)
+		s.LastPlaybackCheckIn = jellyfin.FlexTime{Time: checkIn}
+		s.LastActivityDate = jellyfin.FlexTime{Time: activity}
+		return s
+	}
+	pos := int64(0)
+	for i := 0; i <= 12; i++ { // check-in every 10 s for 60 s
+		el := 5.0
+		if i == 0 {
+			el = 0
+		}
+		d.tick(el, mk("m1", pos, base.Add(time.Duration(i/2*10)*time.Second), base.Add(time.Duration(i*5)*time.Second)))
+		pos += 5000
+	}
+	if !d.watchdog("s1").PeriodicReporter {
+		t.Fatal("client reporting every 10 s not classified as periodic")
+	}
+	sw := base.Add(65 * time.Second)
+	d.tick(5, mk("m2", 0, sw, sw))
+	if wd := d.watchdog("s1"); wd.PeriodicReporter || wd.RegularCheckIns != 0 {
+		t.Errorf("new item inherited periodic = %v, regular check-ins = %d", wd.PeriodicReporter, wd.RegularCheckIns)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // end of play
 
@@ -393,5 +453,58 @@ func TestTracker_ResumedPlayHeadFromCheckIn(t *testing.T) {
 	d.tick(0, paused)
 	if wd := d.watchdog("s2"); wd.WatchedMs != 0 {
 		t.Errorf("paused session got head credit %d ms", wd.WatchedMs)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// untracked users
+
+func (d *driver) untrack(users string) {
+	d.t.Helper()
+	if err := d.db.Exec(`UPDATE app_config SET settings = CAST(? AS jsonb) WHERE "ID" = 1`, `{"ExcludedUsers":`+users+`}`).Error; err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func bobAt(sess, item string, posMs int64) jellyfin.SessionInfo {
+	s := movieAt(sess, item, posMs, false)
+	s.UserId, s.UserName = "user-2", "bob"
+	return s
+}
+
+// The "Untracked users" setting: their plays are neither tracked nor recorded.
+func TestTracker_UntrackedUserNotRecorded(t *testing.T) {
+	d := newDriver(t)
+	d.untrack(`["USER-1", 42]`) // any id case, non-string entries ignored
+	d.tick(0, movieAt("s1", "m1", 0, false), bobAt("s2", "m2", 0))
+	for i := 1; i <= 12; i++ {
+		d.tick(5, movieAt("s1", "m1", int64(i)*5000, false), bobAt("s2", "m2", int64(i)*5000))
+	}
+	var n int64
+	d.db.Raw(`SELECT count(*) FROM jf_activity_watchdog WHERE "Id" = 's1'`).Scan(&n)
+	if n != 0 {
+		t.Error("untracked user's session is in the watchdog")
+	}
+	d.tick(5)
+	p := d.plays()
+	if len(p) != 1 {
+		t.Fatalf("plays = %d, want only bob's", len(p))
+	}
+	if *p[0].UserId != "user-2" || *p[0].PlaybackDuration != 60 {
+		t.Errorf("play of %s for %d s, want user-2 for 60 s", *p[0].UserId, *p[0].PlaybackDuration)
+	}
+}
+
+// A user made untracked mid-play: the play in progress is dropped.
+func TestTracker_UserUntrackedMidPlayDropped(t *testing.T) {
+	d := newDriver(t)
+	d.tick(0, movieAt("s1", "m1", 0, false))
+	d.tick(5, movieAt("s1", "m1", 5000, false))
+	d.untrack(`["user-1"]`)
+	d.tick(5, movieAt("s1", "m1", 10000, false))
+	var n int64
+	d.db.Raw(`SELECT count(*) FROM jf_activity_watchdog`).Scan(&n)
+	if n != 0 || len(d.plays()) != 0 {
+		t.Errorf("watchdog rows = %d, plays = %d, want none", n, len(d.plays()))
 	}
 }

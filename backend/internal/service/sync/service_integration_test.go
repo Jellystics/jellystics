@@ -28,6 +28,8 @@ type mockJF struct {
 	libraries []jellyfin.Library
 	// items maps IncludeItemTypes (comma-joined) -> items returned for /Items.
 	items map[string][]jellyfin.Item
+	// failItems makes /Items answer 500 for these IncludeItemTypes.
+	failItems map[string]bool
 	// userData maps item id -> user data returned by GET /Items/{id}.
 	userData map[string]jellyfin.UserItemData
 
@@ -69,6 +71,10 @@ func newMockJF(t *testing.T) *mockJF {
 
 	mux.HandleFunc("/Items", func(w http.ResponseWriter, r *http.Request) {
 		types := r.URL.Query().Get("IncludeItemTypes")
+		if m.failItems[types] {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		items := m.items[types]
 		writeJSON(w, jellyfin.ItemsResponse{
 			Items:            items,
@@ -299,5 +305,75 @@ func TestSyncTVLibrary_Mapping(t *testing.T) {
 	}
 	if ep.SeasonId == nil || *ep.SeasonId != "season-1" {
 		t.Fatalf("episode SeasonId = %v, want season-1", ep.SeasonId)
+	}
+}
+
+// seedTV inserts a library series with a kept and a removed season/episode,
+// plus a season/episode of a series from another library.
+func seedTV(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	lib := "lib-tv"
+	rows := []any{
+		&models.JFLibraryItem{Id: "series-1", ParentId: &lib, Type: sp("Series")},
+		&models.JFLibrarySeason{Id: "season-1", SeriesId: sp("series-1")},
+		&models.JFLibrarySeason{Id: "season-gone", SeriesId: sp("series-1")},
+		&models.JFLibrarySeason{Id: "season-other", SeriesId: sp("series-other")},
+		&models.JFLibraryEpisode{Id: "ep-1", SeriesId: sp("series-1")},
+		&models.JFLibraryEpisode{Id: "ep-gone", SeriesId: sp("series-1")},
+		&models.JFLibraryEpisode{Id: "ep-other", SeriesId: sp("series-other")},
+	}
+	for _, r := range rows {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func tvMock(t *testing.T) *mockJF {
+	mock := newMockJF(t)
+	mock.items["Series"] = []jellyfin.Item{{Id: "series-1", Name: "Lost", Type: "Series"}}
+	mock.items["Season"] = []jellyfin.Item{{Id: "season-1", Type: "Season", SeriesId: sp("series-1")}}
+	mock.items["Episode"] = []jellyfin.Item{{Id: "ep-1", Type: "Episode", SeriesId: sp("series-1"), SeasonId: sp("season-1")}}
+	return mock
+}
+
+func archivedIds(t *testing.T, db *gorm.DB, table string) []string {
+	t.Helper()
+	var ids []string
+	if err := db.Table(table).Where("archived = true").Order(`"Id"`).Pluck(`"Id"`, &ids).Error; err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+// TestSyncTVLibrary_ArchivesRemovedSeasonsAndEpisodes verifies seasons and
+// episodes no longer in Jellyfin are archived per series, without touching
+// other series.
+func TestSyncTVLibrary_ArchivesRemovedSeasonsAndEpisodes(t *testing.T) {
+	svc, db := newTestService(t, tvMock(t))
+	seedTV(t, db)
+	if err := svc.SyncTVLibrary(context.Background(), "lib-tv"); err != nil {
+		t.Fatalf("SyncTVLibrary: %v", err)
+	}
+	if got := archivedIds(t, db, "jf_library_seasons"); len(got) != 1 || got[0] != "season-gone" {
+		t.Errorf("archived seasons = %v, want [season-gone]", got)
+	}
+	if got := archivedIds(t, db, "jf_library_episodes"); len(got) != 1 || got[0] != "ep-gone" {
+		t.Errorf("archived episodes = %v, want [ep-gone]", got)
+	}
+}
+
+// TestSyncTVLibrary_FetchErrorArchivesNothing verifies a failed episode fetch
+// never archives live episodes.
+func TestSyncTVLibrary_FetchErrorArchivesNothing(t *testing.T) {
+	mock := tvMock(t)
+	mock.failItems = map[string]bool{"Episode": true}
+	svc, db := newTestService(t, mock)
+	seedTV(t, db)
+	if err := svc.SyncTVLibrary(context.Background(), "lib-tv"); err == nil {
+		t.Fatal("SyncTVLibrary succeeded, want the episode fetch error")
+	}
+	if got := archivedIds(t, db, "jf_library_episodes"); len(got) != 0 {
+		t.Errorf("archived episodes = %v, want none", got)
 	}
 }

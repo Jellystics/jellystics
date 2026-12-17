@@ -19,9 +19,15 @@ import (
 )
 
 type Service struct {
-	repos    *repository.Container
-	jf       *jellyfin.Client
-	hub      *ws.Hub
+	repos *repository.Container
+	hub   *ws.Hub
+
+	// jf is swapped by refreshClient from several goroutines (session
+	// ticker, sync tasks): always read it through client().
+	jfMu          gosync.RWMutex
+	jf            *jellyfin.Client
+	jfHost, jfKey string // credentials jf was built with by refreshClient
+
 	tickMu   gosync.Mutex // serialises SessionTick (ticker + manual task)
 	notifier Notifier     // optional: playback start/stop notifications
 }
@@ -45,27 +51,47 @@ func (s *Service) log(format string, args ...any) {
 	s.hub.Emit("TaskLog", msg)
 }
 
-// refreshClient reads JF host/apikey from the DB and updates s.jf.
+// client returns the current Jellyfin client.
+func (s *Service) client() *jellyfin.Client {
+	s.jfMu.RLock()
+	defer s.jfMu.RUnlock()
+	return s.jf
+}
+
+// refreshClient reads JF host/apikey from the DB and updates s.jf when they
+// changed.
 // Must be called at the start of every top-level sync operation so that
 // credentials stored via configSetup (DB) are always used, regardless of
 // whether JF_HOST/JF_API_KEY env vars are set.
 func (s *Service) refreshClient(ctx context.Context) error {
+	_, err := s.refreshClientConfig(ctx)
+	return err
+}
+
+// refreshClientConfig is refreshClient, also returning the app config it read.
+func (s *Service) refreshClientConfig(ctx context.Context) (*models.AppConfig, error) {
 	cfg, err := s.repos.Config.Get(ctx)
 	if err != nil {
 		log.Printf("[sync] refreshClient: cannot read app config: %v", err)
-		return fmt.Errorf("cannot read app config: %w", err)
+		return nil, fmt.Errorf("cannot read app config: %w", err)
 	}
 	if cfg.JFHost == nil || *cfg.JFHost == "" {
 		log.Printf("[sync] refreshClient: Jellyfin host not configured in DB")
-		return fmt.Errorf("Jellyfin host not configured")
+		return nil, fmt.Errorf("Jellyfin host not configured")
 	}
 	apiKey := ""
 	if cfg.JFApiKey != nil {
 		apiKey = *cfg.JFApiKey
 	}
+	s.jfMu.Lock()
+	defer s.jfMu.Unlock()
+	if s.jf != nil && s.jfHost == *cfg.JFHost && s.jfKey == apiKey {
+		return cfg, nil
+	}
 	log.Printf("[sync] refreshClient: using host=%s", *cfg.JFHost)
 	s.jf = jellyfin.NewClient(*cfg.JFHost, apiKey)
-	return nil
+	s.jfHost, s.jfKey = *cfg.JFHost, apiKey
+	return cfg, nil
 }
 
 // BroadcastSessions fetches live Jellyfin sessions and emits them to all WS clients.
@@ -74,7 +100,7 @@ func (s *Service) BroadcastSessions(ctx context.Context) {
 	if err := s.refreshClient(ctx); err != nil {
 		return
 	}
-	sessions, err := s.jf.GetSessions(ctx)
+	sessions, err := s.client().GetSessions(ctx)
 	if err != nil {
 		return
 	}
@@ -150,7 +176,7 @@ func (s *Service) FullSync(ctx context.Context) error {
 
 // SyncUsers syncs all Jellyfin users.
 func (s *Service) SyncUsers(ctx context.Context) error {
-	users, err := s.jf.GetUsers(ctx)
+	users, err := s.client().GetUsers(ctx)
 	if err != nil {
 		return err
 	}
@@ -177,7 +203,7 @@ func (s *Service) SyncLibraries(ctx context.Context) ([]models.JFLibrary, error)
 	}
 
 	// Use the first admin user to fetch libraries
-	users, err := s.jf.GetUsers(ctx)
+	users, err := s.client().GetUsers(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +218,7 @@ func (s *Service) SyncLibraries(ctx context.Context) ([]models.JFLibrary, error)
 		adminId = users[0].Id
 	}
 
-	libs, err := s.jf.GetLibraries(ctx, adminId)
+	libs, err := s.client().GetLibraries(ctx, adminId)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +254,7 @@ func (s *Service) SyncLibraries(ctx context.Context) ([]models.JFLibrary, error)
 
 // SyncMovieLibrary syncs Movie items for a library.
 func (s *Service) SyncMovieLibrary(ctx context.Context, libraryId string) error {
-	items, err := s.jf.GetAllItems(ctx, libraryId, []string{"Movie"}, jellyfin.StandardFields)
+	items, err := s.client().GetAllItems(ctx, libraryId, []string{"Movie"}, jellyfin.StandardFields)
 	if err != nil {
 		return err
 	}
@@ -262,7 +288,7 @@ func (s *Service) SyncMovieLibrary(ctx context.Context, libraryId string) error 
 // SyncTVLibrary syncs Series + Seasons + Episodes for a library.
 func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 	// Sync series
-	series, err := s.jf.GetAllItems(ctx, libraryId, []string{"Series"}, jellyfin.StandardFields)
+	series, err := s.client().GetAllItems(ctx, libraryId, []string{"Series"}, jellyfin.StandardFields)
 	if err != nil {
 		return err
 	}
@@ -283,7 +309,7 @@ func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 	}
 
 	// Sync seasons
-	seasons, err := s.jf.GetAllItems(ctx, libraryId, []string{"Season"}, jellyfin.StandardFields)
+	seasons, err := s.client().GetAllItems(ctx, libraryId, []string{"Season"}, jellyfin.StandardFields)
 	if err != nil {
 		return err
 	}
@@ -307,9 +333,24 @@ func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 	if err := s.repos.Season.Upsert(ctx, seasonMapped); err != nil {
 		return err
 	}
+	// The fetch above is all-or-nothing, so for every series of this library
+	// it returned seasons for, that list is complete: archive the rest.
+	seasonIds := make(map[string][]string)
+	for _, se := range seasonMapped {
+		if se.SeriesId != nil {
+			seasonIds[*se.SeriesId] = append(seasonIds[*se.SeriesId], se.Id)
+		}
+	}
+	for _, seriesId := range seriesIds {
+		if ids := seasonIds[seriesId]; len(ids) > 0 {
+			if err := s.repos.Season.ArchiveNotIn(ctx, seriesId, ids); err != nil {
+				return err
+			}
+		}
+	}
 
 	// Sync episodes
-	episodes, err := s.jf.GetAllItems(ctx, libraryId, []string{"Episode"}, jellyfin.StandardFields)
+	episodes, err := s.client().GetAllItems(ctx, libraryId, []string{"Episode"}, jellyfin.StandardFields)
 	if err != nil {
 		return err
 	}
@@ -325,13 +366,26 @@ func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 	if err := s.repos.Episode.Upsert(ctx, epMapped); err != nil {
 		return err
 	}
+	episodeIds := make(map[string][]string)
+	for _, ep := range epMapped {
+		if ep.SeriesId != nil {
+			episodeIds[*ep.SeriesId] = append(episodeIds[*ep.SeriesId], ep.Id)
+		}
+	}
+	for _, seriesId := range seriesIds {
+		if ids := episodeIds[seriesId]; len(ids) > 0 {
+			if err := s.repos.Episode.ArchiveNotIn(ctx, seriesId, ids); err != nil {
+				return err
+			}
+		}
+	}
 	return s.repos.ItemInfo.Upsert(ctx, epInfos)
 }
 
 // SyncMusicLibrary syncs MusicArtist + MusicAlbum + Audio items.
 func (s *Service) SyncMusicLibrary(ctx context.Context, libraryId string) error {
 	// Artists
-	artists, err := s.jf.GetAllItems(ctx, libraryId, []string{"MusicArtist"}, jellyfin.StandardFields)
+	artists, err := s.client().GetAllItems(ctx, libraryId, []string{"MusicArtist"}, jellyfin.StandardFields)
 	if err != nil {
 		return err
 	}
@@ -360,7 +414,7 @@ func (s *Service) SyncMusicLibrary(ctx context.Context, libraryId string) error 
 	}
 
 	// Albums (MusicAlbum → jf_library_items)
-	albums, err := s.jf.GetAllItems(ctx, libraryId, []string{"MusicAlbum"}, jellyfin.StandardFields)
+	albums, err := s.client().GetAllItems(ctx, libraryId, []string{"MusicAlbum"}, jellyfin.StandardFields)
 	if err != nil {
 		return err
 	}
@@ -380,7 +434,7 @@ func (s *Service) SyncMusicLibrary(ctx context.Context, libraryId string) error 
 	}
 
 	// Tracks (Audio → jf_music_tracks + jf_item_info for file size)
-	tracks, err := s.jf.GetAllItems(ctx, libraryId, []string{"Audio"}, jellyfin.StandardFields)
+	tracks, err := s.client().GetAllItems(ctx, libraryId, []string{"Audio"}, jellyfin.StandardFields)
 	if err != nil {
 		return err
 	}
@@ -429,7 +483,7 @@ func (s *Service) SyncMusicLibrary(ctx context.Context, libraryId string) error 
 
 // SyncGenericLibrary syncs a library with no special handling.
 func (s *Service) SyncGenericLibrary(ctx context.Context, libraryId string) error {
-	items, err := s.jf.GetAllItems(ctx, libraryId, nil, jellyfin.StandardFields)
+	items, err := s.client().GetAllItems(ctx, libraryId, nil, jellyfin.StandardFields)
 	if err != nil {
 		return err
 	}
@@ -474,7 +528,7 @@ func (s *Service) SyncRecentlyAdded(ctx context.Context) error {
 	}
 
 	// Find an admin user for the /Users/{id}/Items/Latest endpoint
-	users, err := s.jf.GetUsers(ctx)
+	users, err := s.client().GetUsers(ctx)
 	if err != nil {
 		return fmt.Errorf("get users: %w", err)
 	}
@@ -506,7 +560,7 @@ func (s *Service) SyncRecentlyAdded(ctx context.Context) error {
 		}
 		s.log("Syncing recently added for library: %s (%s)...", deref(lib.Name), collType)
 
-		items, err := s.jf.GetRecentlyAdded(ctx, adminId, libId, recentLimit, jellyfin.StandardFields)
+		items, err := s.client().GetRecentlyAdded(ctx, adminId, libId, recentLimit, jellyfin.StandardFields)
 		if err != nil {
 			s.log("WARNING: failed to get recently added for library %s: %s", deref(lib.Name), err.Error())
 			continue
@@ -580,7 +634,7 @@ func (s *Service) FetchItem(ctx context.Context, itemId string) (int, error) {
 	if err := s.refreshClient(ctx); err != nil {
 		return 0, err
 	}
-	item, err := s.jf.GetItem(ctx, itemId, jellyfin.StandardFields)
+	item, err := s.client().GetItem(ctx, itemId, jellyfin.StandardFields)
 	if err != nil {
 		return 0, fmt.Errorf("fetch item %s: %w", itemId, err)
 	}
@@ -638,7 +692,7 @@ func (s *Service) SyncPlaybackPlugin(ctx context.Context) error {
 	}
 
 	// Check if plugin is installed
-	plugins, err := s.jf.GetInstalledPlugins(ctx)
+	plugins, err := s.client().GetInstalledPlugins(ctx)
 	if err != nil {
 		return fmt.Errorf("get installed plugins: %w", err)
 	}
@@ -691,7 +745,7 @@ func (s *Service) SyncPlaybackPlugin(ctx context.Context) error {
 
 	s.log("Plugin query: %s", query)
 
-	results, err := s.jf.SubmitCustomQuery(ctx, query)
+	results, err := s.client().SubmitCustomQuery(ctx, query)
 	if err != nil {
 		return fmt.Errorf("submit custom query: %w", err)
 	}
@@ -737,7 +791,7 @@ func (s *Service) SyncPlaybackPlugin(ctx context.Context) error {
 // the legacy import must keep running); if Jellyfin cannot tell (error), the last plugin sync state
 // decides.
 func (s *Service) jellysticsPluginDetected(ctx context.Context) bool {
-	info, err := s.jf.GetJellysticsInfo(ctx)
+	info, err := s.client().GetJellysticsInfo(ctx)
 	if err == nil {
 		return info != nil && info.SchemaVersion == jellyfin.JellysticsSchemaVersion
 	}

@@ -3,8 +3,19 @@ import { clearSession, getToken } from './auth'
 export class ApiError extends Error {
   constructor(public status: number, public body: unknown) { super(`HTTP ${status}`) }
 }
-/** Drop the session and bounce to the login page (once). */
-export function handleUnauthorized() {
+/**
+ * True for a 401 from Jellystics itself (marked by the X-Jellystics-Auth header): the session is over. A 401
+ * from a reverse proxy or SSO portal in front of Jellystics is not, and must not log the user out.
+ */
+export function isSessionRejected(res: Response): boolean {
+  return res.status === 401 && !!res.headers.get('X-Jellystics-Auth')
+}
+/**
+ * Drop the session and bounce to the login page (once). sentToken is the token the rejected request carried:
+ * when another tab has logged in since, the stored token is newer and is kept.
+ */
+export function handleUnauthorized(sentToken?: string | null) {
+  if (sentToken !== undefined && getToken() !== sentToken) return
   clearSession()
   if (window.location.pathname !== '/login') window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`)
 }
@@ -23,7 +34,7 @@ export async function apiFetch<T>(path: string, opts: { method?: string; params?
   let data: unknown = undefined
   let parsed = true
   try { data = text ? JSON.parse(text) : undefined } catch { data = text; parsed = false }
-  if (res.status === 401) handleUnauthorized()
+  if (isSessionRejected(res)) handleUnauthorized(token)
   if (!res.ok || !parsed) throw new ApiError(res.status, data) // a 2xx non-JSON body is a proxy page or misroute, not data
   return data as T
 }

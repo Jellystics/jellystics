@@ -24,6 +24,10 @@ import (
 const backupDir = "./data/backups"
 const importDir = "./data/imports"
 
+// restoreTimeout bounds a restore, which runs detached from the request so a
+// browser disconnect cannot stop it halfway.
+const restoreTimeout = 2 * time.Hour
+
 // BackupHandler manages database backup files.
 type BackupHandler struct {
 	repos *repository.Container
@@ -71,6 +75,10 @@ func (h *BackupHandler) finishLogEntry(ctx context.Context, name, logID, startTi
 		result = "failed"
 		msg = fmt.Sprintf(`[{"color":"red","Message":"Task failed after %dms: %s"}]`, elapsed.Milliseconds(), err.Error())
 	}
+	// Record the result even when the caller's context is already done, or the
+	// entry would stay "running" forever.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	_ = h.repos.Log.Upsert(ctx, &models.JFLogging{
 		Id:            logID,
 		Name:          ptrStr(name),
@@ -175,7 +183,7 @@ func createBackupFile(ctx context.Context, repos *repository.Container) (string,
 		}
 		seasons, err := repos.Season.ListBySeries(ctx, item.Id)
 		if err != nil {
-			continue
+			return "", fmt.Errorf("failed to read jf_library_seasons for %s: %w", item.Id, err)
 		}
 		allSeasons = append(allSeasons, seasons...)
 	}
@@ -193,7 +201,7 @@ func createBackupFile(ctx context.Context, repos *repository.Container) (string,
 		}
 		eps, err := repos.Episode.ListBySeries(ctx, item.Id)
 		if err != nil {
-			continue
+			return "", fmt.Errorf("failed to read jf_library_episodes for %s: %w", item.Id, err)
 		}
 		allEpisodes = append(allEpisodes, eps...)
 	}
@@ -227,27 +235,51 @@ func createBackupFile(ctx context.Context, repos *repository.Container) (string,
 	name := fmt.Sprintf("backup_%s.json", time.Now().Local().Format("2006-01-02 15-04-05"))
 	path := filepath.Join(backupDir, name)
 
-	f, err := os.Create(path)
-	if err != nil {
-		return "", fmt.Errorf("failed to create backup file: %w", err)
-	}
-	defer f.Close()
-
 	envelope := map[string]any{
 		"source": "Jellystics",
 		"data":   backupData,
 	}
-
-	enc := json.NewEncoder(f)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(envelope); err != nil {
-		return "", fmt.Errorf("failed to write backup: %w", err)
+	if err := writeBackupFile(path, envelope); err != nil {
+		return "", err
 	}
 
 	// Keep only the 5 most recent backups.
 	pruneOldBackups()
 
 	return name, nil
+}
+
+// writeBackupFile encodes v to path+".tmp" and renames it into place only once
+// it is fully written, so a failed backup never leaves a truncated .json that
+// would be listed, restored or counted by the rotation.
+func writeBackupFile(path string, v any) (err error) {
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return fmt.Errorf("failed to create backup file: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return fmt.Errorf("failed to write backup: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("failed to write backup: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("failed to write backup: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("failed to finalize backup: %w", err)
+	}
+	return nil
 }
 
 // pruneOldBackups removes backup files beyond the 5 most recent.
@@ -311,10 +343,15 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 		isImport = true
 	}
 
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), restoreTimeout)
+	defer cancel()
 	logID, startTime := h.startLogEntry(ctx, "Import JSON Backup")
 	restoreStart := time.Now()
 	restored := map[string]int{}
+	fail := func(status int, err error) {
+		h.finishLogEntry(ctx, "Import JSON Backup", logID, startTime, time.Since(restoreStart), err)
+		c.JSON(status, gin.H{"error": err.Error()})
+	}
 
 	// Detect format:
 	//   New Jellystics:  {"source":"Jellystics","data":[{"jf_table":[rows...]},…]}
@@ -329,14 +366,14 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 	if err := json.Unmarshal(data, &envelope); err == nil && envelope.Source == "Jellystics" {
 		// New Jellystics envelope
 		if err := json.Unmarshal(envelope.Data, &tables); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid Jellystics backup data: " + err.Error()})
+			fail(http.StatusBadRequest, fmt.Errorf("invalid Jellystics backup data: %w", err))
 			return
 		}
 	} else {
 		// Try plain array (old Jellystics or Jellystat)
 		var rawArray []json.RawMessage
 		if err := json.Unmarshal(data, &rawArray); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid backup format: " + err.Error()})
+			fail(http.StatusBadRequest, fmt.Errorf("invalid backup format: %w", err))
 			return
 		}
 		// Detect Jellystat format: [{"tableName":"...","rows":[...]}]
@@ -392,9 +429,7 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 			}
 			if err != nil {
 				h.emitLog(fmt.Sprintf("ERROR restoring %s: %s", tableName, err.Error()))
-				c.JSON(http.StatusInternalServerError, gin.H{
-					"error": fmt.Sprintf("failed to restore table %s: %s", tableName, err.Error()),
-				})
+				fail(http.StatusInternalServerError, fmt.Errorf("failed to restore table %s: %w", tableName, err))
 				return
 			}
 			restored[tableName] = count
@@ -413,7 +448,7 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 	// Restored rows replace local plays: re-pull everything from the
 	// Jellystics plugin (idempotent upserts, dedupe runs again).
 	if h.repos.PluginSync != nil {
-		if err := h.repos.PluginSync.ResetCursors(c.Request.Context()); err != nil {
+		if err := h.repos.PluginSync.ResetCursors(ctx); err != nil {
 			h.emitLog("WARNING: reset plugin sync cursors: " + err.Error())
 		}
 	}

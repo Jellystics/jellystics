@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/config"
@@ -13,6 +14,8 @@ import (
 	"github.com/Jellystics/Jellystics/internal/repository"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"golang.org/x/sync/singleflight"
+	"gorm.io/gorm"
 )
 
 // revalidateEvery is how often a session's Jellyfin token is re-checked
@@ -26,6 +29,9 @@ var (
 	ErrNotAdmin           = errors.New("admin access required")
 	ErrNotConfigured      = errors.New("jellyfin host not configured")
 	ErrSessionExpired     = errors.New("session expired")
+	// ErrAuthUnavailable means the session could not be checked (database
+	// down): the request fails but the session is kept.
+	ErrAuthUnavailable = errors.New("session store unavailable")
 )
 
 type Service struct {
@@ -33,6 +39,10 @@ type Service struct {
 	jf    *jellyfin.Client
 	cfg   *config.Config
 	now   func() time.Time
+
+	// revalidate collapses the concurrent Jellyfin checks of one session: a
+	// dashboard fires a dozen queries at once when the window expires.
+	revalidate singleflight.Group
 }
 
 func New(repos *repository.Container, jf *jellyfin.Client, cfg *config.Config) *Service {
@@ -177,8 +187,13 @@ func (s *Service) Authenticate(ctx context.Context, tokenStr string) (*Claims, e
 		return nil, ErrSessionExpired // legacy token from before Jellyfin-backed sessions
 	}
 	sess, err := s.repos.AuthSession.Get(ctx, claims.SessionId)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrSessionExpired
+	}
+	if err != nil {
+		// A database restart must not log everybody out.
+		log.Printf("[auth] cannot load session: %v", err)
+		return nil, ErrAuthUnavailable
 	}
 
 	if s.now().Sub(sess.LastValidatedAt) < revalidateEvery {
@@ -188,26 +203,78 @@ func (s *Service) Authenticate(ctx context.Context, tokenStr string) (*Claims, e
 		return claims, nil
 	}
 
+	// Shared by every waiting request: one of them going away must not cancel
+	// the check for the others.
+	shared := context.WithoutCancel(ctx)
+	v, err, _ := s.revalidate.Do(sess.Id, func() (any, error) { return s.revalidateSession(shared, sess) })
+	if err != nil {
+		return nil, err
+	}
+	if name, _ := v.(string); name != "" {
+		claims.UserName = name
+	}
+	return claims, nil
+}
+
+// revalidateSession checks the session's Jellyfin token and returns the
+// current user name ("" when Jellyfin could not be asked).
+func (s *Service) revalidateSession(ctx context.Context, sess *models.AuthSession) (string, error) {
 	jf, err := s.jfClient(ctx)
 	if err != nil {
-		return claims, nil
+		return "", nil
 	}
 	dev := jellyfin.DeviceInfo{DeviceId: sess.DeviceId, DeviceName: sess.DeviceName}
 	me, err := jf.GetMe(ctx, sess.JFToken, dev)
 	switch {
 	case errors.Is(err, jellyfin.ErrUnauthorized):
 		_ = s.repos.AuthSession.Delete(ctx, sess.Id)
-		return nil, ErrSessionExpired
+		return "", ErrSessionExpired
+	case errors.Is(err, jellyfin.ErrForbidden):
+		return "", s.checkForbidden(ctx, sess)
 	case err != nil:
 		log.Printf("[auth] cannot reach Jellyfin to revalidate session: %v", err)
-		return claims, nil
-	case !me.Policy.IsAdministrator || me.Id != sess.UserId:
+		return "", nil
+	case !me.Policy.IsAdministrator || !sameId(me.Id, sess.UserId):
 		_ = s.repos.AuthSession.Delete(ctx, sess.Id)
-		return nil, ErrNotAdmin
+		return "", ErrNotAdmin
 	}
 	_ = s.repos.AuthSession.Touch(ctx, sess.Id, true)
-	claims.UserName = me.Name
-	return claims, nil
+	return me.Name, nil
+}
+
+// checkForbidden handles a 403 from GET /Users/Me. Jellyfin answers it for a
+// disabled user, but a reverse proxy or WAF in front of Jellyfin can too, so
+// the user is looked up with the server API key: the session ends only when
+// the user is gone, disabled or no longer admin. When that cannot be checked
+// the session is kept and retried at the next window.
+func (s *Service) checkForbidden(ctx context.Context, sess *models.AuthSession) error {
+	cfg, err := s.repos.Config.Get(ctx)
+	if err != nil || cfg.JFHost == nil || cfg.JFApiKey == nil || *cfg.JFApiKey == "" {
+		log.Printf("[auth] Jellyfin answered 403 to a session check, keeping the session (no API key to confirm)")
+		return nil
+	}
+	users, err := jellyfin.NewClient(*cfg.JFHost, *cfg.JFApiKey).GetUsers(ctx)
+	if err != nil {
+		log.Printf("[auth] Jellyfin answered 403 to a session check, keeping the session: %v", err)
+		return nil
+	}
+	for _, u := range users {
+		if sameId(u.Id, sess.UserId) {
+			if u.Policy.IsAdministrator && !u.Policy.IsDisabled {
+				log.Printf("[auth] Jellyfin answered 403 to a session check but the user is an active admin, keeping the session")
+				return nil
+			}
+			break
+		}
+	}
+	_ = s.repos.AuthSession.Delete(ctx, sess.Id)
+	return ErrNotAdmin
+}
+
+// sameId compares Jellyfin ids, which come with or without dashes.
+func sameId(a, b string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, "-", "")) }
+	return norm(a) == norm(b)
 }
 
 // GetConfig returns public auth configuration.
@@ -235,9 +302,11 @@ func (s *Service) IsConfigured(ctx context.Context) bool {
 	return cfg.JFHost != nil && *cfg.JFHost != ""
 }
 
-// SessionMaxIdle is how long an unused browser session is kept. Its Jellyfin
-// admin token is revoked when the session is pruned.
-const SessionMaxIdle = 30 * 24 * time.Hour
+// SessionMaxIdle is how long an unused browser session is kept. Jellyfin
+// tokens never expire, so this only cleans up abandoned browsers; its Jellyfin
+// admin token is revoked when the session is pruned. It matches the session
+// cookie lifetime (400 days, the maximum browsers allow).
+const SessionMaxIdle = 400 * 24 * time.Hour
 
 // PruneIdleSessions revokes and deletes sessions unused for SessionMaxIdle.
 func (s *Service) PruneIdleSessions(ctx context.Context) (int, error) {

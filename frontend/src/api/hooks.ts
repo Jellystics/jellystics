@@ -1,9 +1,9 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { handleUnauthorized } from '@/lib/api'
+import { handleUnauthorized, isSessionRejected } from '@/lib/api'
 import { getToken } from '@/lib/auth'
 import { usePeriod } from '@/lib/useUrlState'
 import { get, seg, V2 } from './client'
-import { cleanParams, qk, type Filters, type HistoryFilters, type QueryParams } from './keys'
+import { cleanParams, keepPreviousForId, qk, type Filters, type HistoryFilters, type QueryParams } from './keys'
 import type {
   AlbumDetail, ArtistDetail, CalendarDay, EpisodeDetail, HistoryPage, LibraryCard, LibraryDetail, MovieDetail,
   LibrariesDaily, Overview, OverviewPlays, SearchResult, SeriesDetail, TrackDetail, UserDetail, UserRow,
@@ -71,7 +71,7 @@ function useEntity<T>(kind: 'user' | 'movie' | 'series' | 'episode' | 'artist' |
     queryKey: qk[kind](id ?? '', p),
     queryFn: get<T>(`${V2}/${path}/${seg(id ?? '')}`, p),
     enabled: !!id,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousForId(id),
   })
 }
 
@@ -94,7 +94,7 @@ export function useLibrary(id: string | undefined, filters?: Filters) {
     queryKey: qk.library(id ?? '', p),
     queryFn: get<LibraryDetail>(`${V2}/libraries/${seg(id ?? '')}`, p),
     enabled: !!id,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousForId(id),
   })
 }
 
@@ -103,7 +103,7 @@ export async function downloadHistoryCsv(params: QueryParams): Promise<void> {
   const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))
   const token = getToken()
   const res = await fetch(`${V2}/history.csv?${qs}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-  if (res.status === 401) handleUnauthorized()
+  if (isSessionRejected(res)) handleUnauthorized(token)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const blob = await res.blob()
   const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'history.csv'

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, LogIn, PlugZap, RotateCw } from 'lucide-react'
 import { Avatar } from '@/ui/Avatar'
@@ -97,15 +97,28 @@ const writePreset = (p: MePreset) => {
 }
 
 /** « Mes statistiques »: the signed-in Jellyfin user's own statistics. */
+/** Today in tz, re-evaluated when the day rolls over and when the tab becomes visible again. */
+function useMeToday(tz: string | undefined): string {
+  const [today, setToday] = useState(() => todayIn(tz))
+  useEffect(() => {
+    const refresh = () => setToday(todayIn(tz))
+    refresh()
+    const id = window.setInterval(refresh, 60_000)
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
+  }, [tz])
+  return today
+}
+
 export function MePage({ session, basePath }: { session: Session; basePath: string }) {
   const { t } = useTranslation()
   const f = useFormat()
   const [preset, setPreset] = useState<MePreset>(readPreset)
-  const [now] = useState(() => new Date())
   const profile = useMeProfile(session)
   const p = profile.data
   // Sections render once the profile is known, so the range is always in the server display zone.
-  const range = meRange(preset, todayIn(p?.timezone, now))
+  const range = meRange(preset, useMeToday(p?.timezone))
 
   const err = profile.error
   if (!p && err instanceof MeApiError && err.reason !== 'error') return <Unavailable basePath={basePath} reason={err.reason} onRetry={() => profile.refetch()} />

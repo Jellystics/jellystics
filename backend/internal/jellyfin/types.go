@@ -159,6 +159,7 @@ type User struct {
 
 type UserPolicy struct {
 	IsAdministrator bool `json:"IsAdministrator"`
+	IsDisabled      bool `json:"IsDisabled"`
 }
 
 // AuthResponse is returned by /Users/AuthenticateByName.

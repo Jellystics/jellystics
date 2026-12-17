@@ -13,6 +13,7 @@ import { FunnelCard, StopsCard } from '../library/charts'
 import { entityPath } from '@/lib/routes'
 import { formatWhen, itemArt, useEntityCrumbs } from '../library/entity'
 import styles from '../library/entity.module.css'
+import { dateOf } from '../history/links'
 
 type Viewer = EpisodeDetail['viewers'][number]
 
@@ -30,7 +31,7 @@ function Episode({ seriesId, data }: { seriesId: string; data: EpisodeDetail }) 
     if (ref.season != null && ref.season !== item.season) return t('app.entity.episodeCode', { season: ref.season, episode: ref.episode })
     return t('app.episode.short', { n: ref.episode })
   }
-  const premiere = item.premiereDate ? new Intl.DateTimeFormat(f.locale, { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(item.premiereDate)) : null
+  const premiere = item.premiereDate ? new Intl.DateTimeFormat(f.locale, { day: 'numeric', month: 'long', year: 'numeric' }).format(dateOf(item.premiereDate)) : null
   const cols: ColumnDef<Viewer>[] = [
     { id: 'user', header: t('app.entity.col.user'), cell: ({ row }) => <UserCell user={row.original.user} /> },
     { id: 'when', header: t('app.entity.col.when'), cell: ({ row }) => <span className="num muted">{formatWhen(row.original.startedAt, f.locale)}</span> },

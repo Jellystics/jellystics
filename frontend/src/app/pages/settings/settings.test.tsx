@@ -230,7 +230,7 @@ it('tasks: imports a Playback Reporting file', async () => {
 it('settings: 401 on upload/download clears the session', async () => {
   const assign = vi.fn()
   Object.defineProperty(window, 'location', { value: { ...window.location, pathname: '/settings/backup', search: '', assign }, writable: true, configurable: true })
-  vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 401 })))
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 401, headers: { 'X-Jellystics-Auth': 'invalid' } })))
   const { uploadFile, downloadAuthed } = await import('./net')
   await expect(uploadFile('/backup/upload', new File(['{}'], 'x.json'))).rejects.toMatchObject({ status: 401 })
   expect(localStorage.getItem('jellystics-token')).toBeNull()

@@ -126,7 +126,9 @@ Cómo funciona el inicio de sesión:
 
 - Jellystics te autentica contra Jellyfin y luego mantiene una sesión vinculada a tu token de Jellyfin.
 - Cada 5 minutos se comprueba la sesión con Jellyfin: si el token se revoca o dejas de ser administrador, la sesión termina.
-- Las sesiones sin uso durante 30 días se revocan. *Cerrar sesión* también revoca el token de Jellyfin.
+- Como en Jellyfin, la sesión dura hasta que la cierras: no caduca por sí sola. Una cookie HttpOnly de larga duración la recupera si el navegador borra su almacenamiento (Safari lo hace tras 7 días sin visitas).
+- Una caída breve de Jellyfin o de la base de datos no cierra la sesión.
+- Las sesiones sin uso durante 400 días se revocan. *Cerrar sesión* también revoca el token de Jellyfin.
 
 ## Proxy inverso {#reverse-proxy}
 

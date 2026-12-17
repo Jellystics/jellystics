@@ -29,7 +29,13 @@ func NewFrontendAuthHandler(repos *repository.Container, cfg *config.Config, aut
 func (h *FrontendAuthHandler) IsConfigured(c *gin.Context) {
 	tz, _ := statsql.Timezone()
 	cfg, err := h.repos.Config.Get(c.Request.Context())
-	if err != nil || cfg.JFHost == nil || *cfg.JFHost == "" {
+	if err != nil {
+		// Not "unconfigured": the frontend caches this and would send the
+		// user to the login page until a reload.
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database unavailable"})
+		return
+	}
+	if cfg.JFHost == nil || *cfg.JFHost == "" {
 		c.JSON(http.StatusOK, gin.H{"state": 0, "timezone": tz})
 		return
 	}
@@ -132,13 +138,68 @@ func (h *FrontendAuthHandler) JellyfinLogin(c *gin.Context) {
 	case err != nil:
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Jellyfin unreachable"})
 	default:
+		setSessionCookie(c, token)
 		c.JSON(http.StatusOK, gin.H{"token": token})
 	}
+}
+
+// sessionCookie keeps a copy of the session token outside localStorage, which
+// Safari wipes after 7 days without a visit. It is HttpOnly and scoped to
+// /auth, so it only ever authenticates GET /auth/session (and logout): every
+// other route still needs the Authorization header, so the cookie adds no CSRF
+// surface.
+const (
+	sessionCookie       = "jellystics_session"
+	sessionCookiePath   = "/auth"
+	sessionCookieMaxAge = int(auth.SessionMaxIdle / time.Second)
+)
+
+func secureRequest(c *gin.Context) bool {
+	return c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
+}
+
+func setSessionCookie(c *gin.Context, token string) {
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(sessionCookie, token, sessionCookieMaxAge, sessionCookiePath, "", secureRequest(c), true)
+}
+
+func clearSessionCookie(c *gin.Context) {
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(sessionCookie, "", -1, sessionCookiePath, "", secureRequest(c), true)
+}
+
+// GET /auth/session — returns the session token from the Authorization header
+// or, when the browser lost it, from the session cookie, and renews the
+// cookie. Called by the frontend on load, so a session lasts until logout or
+// until Jellyfin revokes its token, like in Jellyfin itself.
+func (h *FrontendAuthHandler) Session(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	token := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if token == "" || token == c.GetHeader("Authorization") {
+		token, _ = c.Cookie(sessionCookie)
+	}
+	if token == "" {
+		middleware.Unauthorized(c, "no session")
+		return
+	}
+	claims, err := h.auth.Authenticate(c.Request.Context(), token)
+	if errors.Is(err, auth.ErrAuthUnavailable) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "session check unavailable, retry later"})
+		return
+	}
+	if err != nil {
+		clearSessionCookie(c)
+		middleware.Unauthorized(c, "invalid token")
+		return
+	}
+	setSessionCookie(c, token)
+	c.JSON(http.StatusOK, gin.H{"token": token, "userId": claims.UserId, "userName": claims.UserName})
 }
 
 // POST /auth/logout — revokes the Jellyfin token and deletes the session.
 func (h *FrontendAuthHandler) Logout(c *gin.Context) {
 	_ = h.auth.Logout(c.Request.Context(), middleware.GetClaims(c))
+	clearSessionCookie(c)
 	c.Status(http.StatusNoContent)
 }
 

@@ -388,7 +388,7 @@ func (r *watchdogRepo) Upsert(ctx context.Context, entries []models.JFActivityWa
 				"OriginalContainer", "RemoteEndPoint", "ServerId",
 				"WatchedSeconds", "LastTickAt",
 				"ItemId", "MediaType", "RunTimeTicks", "PositionTicksStart", "WatchedMs", "PausedMs",
-				"StartedAt", "LastCheckIn", "PeriodicReporter", "LastServerActivity",
+				"StartedAt", "LastCheckIn", "PeriodicReporter", "RegularCheckIns", "LastServerActivity",
 				"AudioStreamIndex", "AudioLanguage", "SubtitleStreamIndex", "SubtitleLanguage",
 				"TranscodeReasons", "Bitrate", "HwAccel", "VideoRange", "PauseCount", "IsRemote",
 			}),
@@ -706,6 +706,12 @@ func (r *webhookRepo) Create(ctx context.Context, wh *models.Webhook) error {
 
 func (r *webhookRepo) Update(ctx context.Context, wh *models.Webhook) error {
 	return r.db.WithContext(ctx).Save(wh).Error
+}
+
+func (r *webhookRepo) SetLastTriggered(ctx context.Context, id int, at time.Time) error {
+	return r.db.WithContext(ctx).Model(&models.Webhook{}).
+		Where("id = ?", id).
+		UpdateColumn("last_triggered", at).Error
 }
 
 func (r *webhookRepo) Delete(ctx context.Context, id int) error {

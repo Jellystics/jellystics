@@ -1,11 +1,11 @@
 // Entity-page widgets added in phase 4 (backend/internal/handler/v2_media_extra.go)
 // and a series' history (/api/v2/history?seriesId=).
 // Kept in their own file so the phase 2 client stays untouched.
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { get, seg, V2 } from './client'
 import { usePeriodParams } from './hooks'
 // `qkx` aliases the shared key factory (keys.ts) so the hook lines below stay short.
-import { qk as qkx, type Filters, type QueryParams } from './keys'
+import { keepPreviousForId, qk as qkx, type Filters, type QueryParams } from './keys'
 import type { HistoryPage, ISODate } from './types'
 
 /** Completions of a movie by number of sittings it took (4 = four or more). */
@@ -34,7 +34,7 @@ function useSub<T>(key: (id: string, p: QueryParams) => readonly unknown[], path
     queryKey: key(id ?? '', p),
     queryFn: get<T>(`${V2}/${path}/${seg(id ?? '')}/${sub}`, p),
     enabled: !!id,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousForId(id),
   })
 }
 
@@ -49,6 +49,6 @@ export function useSeriesHistory(id: string | undefined, filters?: Filters) {
     queryKey: qkx.seriesHistory(id ?? '', p),
     queryFn: get<HistoryPage>(`${V2}/history`, p),
     enabled: !!id,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousForId(id),
   })
 }

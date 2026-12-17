@@ -115,6 +115,24 @@ func TestWebhookGet_NotFound(t *testing.T) {
 	}
 }
 
+// TestWebhookUpdate_BadOrMissingID verifies PUT never inserts a new row: a
+// non-numeric id is a 400 and an unknown id is a 404.
+func TestWebhookUpdate_BadOrMissingID(t *testing.T) {
+	h, repos, r := webhookHandler(t)
+	r.PUT("/webhooks/:id", h.Update)
+	body := `{"name":"X","url":"http://x","trigger_type":"event","enabled":true}`
+
+	if w := putJSON(t, r, "/webhooks/abc", body); w.Code != http.StatusBadRequest {
+		t.Errorf("non-numeric id status = %d, want 400", w.Code)
+	}
+	if w := putJSON(t, r, "/webhooks/999", body); w.Code != http.StatusNotFound {
+		t.Errorf("unknown id status = %d, want 404", w.Code)
+	}
+	if hooks, _ := repos.Webhook.List(t.Context()); len(hooks) != 0 {
+		t.Errorf("update created rows: %+v", hooks)
+	}
+}
+
 func TestWebhookEventStatus(t *testing.T) {
 	h, repos, r := webhookHandler(t)
 	// Create an enabled task_complete event webhook.
