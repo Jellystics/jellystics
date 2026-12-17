@@ -1,0 +1,337 @@
+{
+  "meta": {
+    "title": "Jellystics : des statistiques précises pour Jellyfin",
+    "description": "Jellystics est un tableau de bord de statistiques auto-hébergé pour Jellyfin : le vrai temps de visionnage enregistré par un plugin Jellyfin, l'historique complet, des analyses par titre et par utilisateur, les sessions en direct, des métriques Prometheus et une page « Mes statistiques » pour chaque utilisateur."
+  },
+  "nav": {
+    "features": "Fonctionnalités",
+    "plugin": "Plugin",
+    "docs": "Documentation",
+    "github": "GitHub",
+    "search": "Rechercher",
+    "searchDocs": "Rechercher dans la documentation",
+    "theme": "Basculer entre thème sombre et thème clair",
+    "language": "Langue",
+    "menu": "Menu",
+    "skip": "Aller au contenu"
+  },
+  "ui": {
+    "copy": "Copier",
+    "copied": "Copié",
+    "zoom": "Agrandir la capture d'écran",
+    "onThisPage": "Sur cette page",
+    "prev": "Précédent",
+    "next": "Suivant",
+    "edit": "Modifier cette page sur GitHub",
+    "notTranslated": "Cette page n'est pas encore traduite : vous lisez la version anglaise.",
+    "searchPlaceholder": "Rechercher dans la documentation…",
+    "searchEmpty": "Tapez pour chercher dans les titres, les sections et le texte.",
+    "noResults": "Aucun résultat pour",
+    "close": "Fermer",
+    "backHome": "Retour à l'accueil",
+    "notFoundTitle": "Page introuvable",
+    "notFoundText": "Cette page n'existe pas ou a été déplacée.",
+    "callouts": {
+      "tip": "Astuce",
+      "note": "Remarque",
+      "warning": "Attention",
+      "danger": "Danger"
+    }
+  },
+  "llm": {
+    "menu": "Utiliser avec un assistant IA",
+    "copyPage": "Copier la page",
+    "copyPageHint": "Copier cette page en Markdown, prête à coller dans ChatGPT, Claude ou n'importe quel LLM",
+    "viewMd": "Voir en Markdown",
+    "openChatGPT": "Ouvrir dans ChatGPT",
+    "openClaude": "Ouvrir dans Claude",
+    "copyAll": "Copier toute la documentation",
+    "llmsTxt": "Index llms.txt",
+    "prompt": "Lis {url} et aide-moi avec Jellystics, le tableau de bord de statistiques pour Jellyfin. Ma question :",
+    "intro": "Jellystics est un tableau de bord de statistiques auto-hébergé pour Jellyfin, accompagné d'un plugin Jellyfin. Chaque page ci-dessous est en Markdown brut.",
+    "full": "Toute la documentation dans un seul fichier"
+  },
+  "docsHome": {
+    "title": "Documentation",
+    "lead": "Tout pour installer Jellystics, le relier à Jellyfin, lire chaque graphique et l'exploiter au quotidien. Pas à pas, avec des captures d'écran.",
+    "startTitle": "Vous découvrez Jellystics ?",
+    "startText": "Installez-le en une dizaine de minutes avec Docker Compose, puis ajoutez le plugin Jellyfin pour un suivi précis.",
+    "startCta": "Commencer l'installation",
+    "pluginCta": "Installer le plugin",
+    "llmTitle": "Demandez à votre assistant IA",
+    "llmText": "Chaque page se copie en Markdown. Donnez toute la documentation à ChatGPT, Claude ou un modèle local en un clic.",
+    "pages": "pages"
+  },
+  "landing": {
+    "hero": {
+      "eyebrow": "Open source · Auto-hébergé · v1.7",
+      "title": "Les statistiques de votre serveur Jellyfin,",
+      "titleAccent": "enfin fiables.",
+      "lead": "Jellystics enregistre chaque lecture depuis Jellyfin, conserve tout l'historique et le traduit en réponses claires : ce qui est regardé, par qui, jusqu'où, sur quel appareil, et ce que votre serveur fait pour le diffuser.",
+      "primary": "Commencer",
+      "secondary": "Voir sur GitHub",
+      "facts": [
+        "Vrai temps de visionnage, pauses exclues",
+        "Plugin Jellyfin",
+        "Prometheus et Grafana",
+        "English, Français, Español"
+      ]
+    },
+    "precision": {
+      "kicker": "La précision d'abord",
+      "title": "Le temps de visionnage, mesuré. Pas estimé.",
+      "text": "La plupart des outils interrogent Jellyfin et font des estimations. Le plugin Jellystics enregistre les lectures à partir des événements du serveur lui-même : pauses, mise en mémoire tampon et retours en arrière ne comptent jamais, et un redémarrage coûte au plus quelques secondes.",
+      "stats": [
+        {
+          "value": "30 s",
+          "label": "réellement regardées avant qu'un clic devienne une vue"
+        },
+        {
+          "value": "≤ 15 s",
+          "label": "perdues au plus si Jellyfin redémarre en pleine lecture"
+        },
+        {
+          "value": "5 s",
+          "label": "pour actualiser les sessions en direct, même sans le plugin"
+        },
+        {
+          "value": "0",
+          "label": "seconde comptée pendant une pause ou un chargement"
+        }
+      ]
+    },
+    "features": {
+      "kicker": "Fonctionnalités",
+      "title": "Tout ce qui se regarde sur votre serveur.",
+      "items": [
+        {
+          "icon": "chart",
+          "title": "Un tableau de bord complet",
+          "text": "Vue d'ensemble avec comparaison de périodes, historique en tableau et en calendrier, bibliothèques, films, séries, épisodes, artistes, albums et pistes."
+        },
+        {
+          "icon": "pointer",
+          "title": "Clics et vues",
+          "text": "Chaque lancement est un clic ; une vue exige 30 secondes réellement regardées. Complétion, revisionnages, reprises et binges sont calculés par titre et par utilisateur."
+        },
+        {
+          "icon": "live",
+          "title": "Sessions en direct",
+          "text": "Qui regarde quoi en ce moment, méthode de lecture, raisons des transcodages, débit sortant et lectures simultanées au fil de la journée."
+        },
+        {
+          "icon": "users",
+          "title": "Utilisateurs et récaps",
+          "text": "Statistiques par utilisateur, goûts, appareils, habitudes, et un récap mensuel ou annuel."
+        },
+        {
+          "icon": "spark",
+          "title": "Analyses",
+          "text": "Distribution de complétion, rythme hebdomadaire, titres abandonnés, stockage jamais regardé, génériques passés et délai avant le premier visionnage."
+        },
+        {
+          "icon": "gauge",
+          "title": "Santé de la lecture",
+          "text": "Direct play ou transcodage, la raison de chaque transcodage, résolutions servies, HDR, débit et accélération matérielle."
+        },
+        {
+          "icon": "bell",
+          "title": "Notifications",
+          "text": "Webhooks Discord pour les tâches, les sauvegardes et les clés API, et notifications push sur votre téléphone quand une lecture démarre ou s'arrête."
+        },
+        {
+          "icon": "shield",
+          "title": "Vos données, votre serveur",
+          "text": "Connexion avec votre compte administrateur Jellyfin, sessions gérées comme dans Jellyfin, sauvegarde et restauration en un clic."
+        }
+      ]
+    },
+    "tour": {
+      "kicker": "Visite guidée",
+      "title": "Un tableau de bord qu'on a envie d'ouvrir.",
+      "items": [
+        {
+          "shot": "overview",
+          "label": "Vue d'ensemble",
+          "text": "Temps de visionnage, vues, clics et complétion sur n'importe quelle période, comparés à la précédente."
+        },
+        {
+          "shot": "live",
+          "label": "En direct",
+          "text": "Chaque flux actif, sa qualité et ce que fait le serveur pour le diffuser."
+        },
+        {
+          "shot": "history",
+          "label": "Historique",
+          "text": "Chaque lecture avec son utilisateur, son appareil, sa méthode et sa complétion. Filtrez, triez, exportez en CSV."
+        },
+        {
+          "shot": "movie",
+          "label": "Titres",
+          "text": "Où l'on s'arrête, en combien de séances, qui est allé au bout."
+        },
+        {
+          "shot": "user",
+          "label": "Utilisateurs",
+          "text": "Ce que chacun regarde, quand, sur quel appareil, et comment cela se compare."
+        },
+        {
+          "shot": "insights",
+          "label": "Analyses",
+          "text": "Les tendances de toute votre bibliothèque : rythme, complétion, titres abandonnés."
+        },
+        {
+          "shot": "playback",
+          "label": "Lecture",
+          "text": "Transcodages et leurs raisons, résolutions, HDR et débit."
+        }
+      ]
+    },
+    "how": {
+      "kicker": "Fonctionnement",
+      "title": "Deux briques, une vision claire.",
+      "text": "Le plugin vit dans Jellyfin et enregistre ce qui s'y passe. Jellystics le stocke dans PostgreSQL, calcule les statistiques et sert le tableau de bord.",
+      "jellyfin": "Serveur Jellyfin",
+      "plugin": "Plugin Jellystics",
+      "pluginSub": "enregistre lectures, sauts, connexions et marquages",
+      "core": "Jellystics",
+      "coreSub": "Serveur Go + PostgreSQL",
+      "outputs": [
+        "Tableau de bord",
+        "Mes statistiques dans Jellyfin",
+        "Prometheus et Grafana",
+        "Webhooks et push"
+      ],
+      "fallback": "Pas encore de plugin ? Jellystics interroge aussi Jellyfin toutes les 5 secondes : il fonctionne dès la première minute.",
+      "coreText": "stocke chaque lecture dans PostgreSQL et calcule les statistiques",
+      "outputsLabel": "Résultats"
+    },
+    "plugin": {
+      "kicker": "Le plugin Jellyfin",
+      "title": "Installé dans Jellyfin en deux minutes.",
+      "text": "Ajoutez le dépôt Jellystics à Jellyfin, installez le plugin : Jellystics le détecte seul. Dès lors, chaque lecture est enregistrée à la source.",
+      "points": [
+        "Lectures suivies à partir des événements du serveur, pas estimées",
+        "Génériques passés, déplacements, marquages « vu » et connexions",
+        "Résiste aux redémarrages, rattrape son retard après une panne",
+        "Une page « Mes statistiques » dans le menu de chaque utilisateur"
+      ],
+      "cta": "Guide du plugin"
+    },
+    "me": {
+      "kicker": "Pour chaque utilisateur",
+      "title": "À chacun ses statistiques.",
+      "text": "Chaque utilisateur Jellyfin trouve « Mes statistiques » dans le menu de son avatar. La page est servie à l'adresse de Jellyfin, utilise sa session Jellyfin et n'affiche jamais que ses propres données.",
+      "cta": "À propos de Mes statistiques"
+    },
+    "integrations": {
+      "kicker": "Intégrations",
+      "title": "S'intègre aux outils que vous utilisez déjà.",
+      "items": [
+        {
+          "icon": "flame",
+          "title": "Prometheus",
+          "text": "Un point d'accès /metrics protégé par une clé d'API."
+        },
+        {
+          "icon": "grid",
+          "title": "Grafana",
+          "text": "Un tableau de bord prêt à importer."
+        },
+        {
+          "icon": "message",
+          "title": "Webhooks Discord",
+          "text": "Les événements des tâches, des sauvegardes et des clés API dans votre salon."
+        },
+        {
+          "icon": "phone",
+          "title": "Notifications push",
+          "text": "Installez le tableau de bord comme une application et recevez des notifications."
+        },
+        {
+          "icon": "import",
+          "title": "Import Playback Reporting",
+          "text": "Récupérez l'historique de l'ancien plugin."
+        },
+        {
+          "icon": "archive",
+          "title": "Sauvegardes",
+          "text": "Sauvegardes planifiées, restauration en un clic."
+        }
+      ]
+    },
+    "start": {
+      "kicker": "Démarrage rapide",
+      "title": "Opérationnel en dix minutes.",
+      "steps": [
+        "Enregistrez ce fichier sous docker-compose.yml et définissez les mots de passe.",
+        "Lancez docker compose up -d et ouvrez le port 3000.",
+        "Saisissez l'adresse de Jellyfin et une clé d'API, puis connectez-vous avec un compte administrateur Jellyfin."
+      ],
+      "cta": "Guide d'installation complet"
+    },
+    "llm": {
+      "kicker": "Pensé pour les assistants IA",
+      "title": "Bloqué ? Demandez à votre assistant, avec la bonne documentation.",
+      "text": "Chaque page de la documentation a un bouton Copier la page et s'ouvre dans ChatGPT ou Claude en un clic. Toute la documentation est aussi disponible en llms.txt et llms-full.txt.",
+      "copyAll": "Copier toute la documentation",
+      "llmsTxt": "Ouvrir llms.txt"
+    },
+    "faq": {
+      "title": "Questions",
+      "items": [
+        {
+          "q": "Le plugin est-il obligatoire ?",
+          "a": "Non. Jellystics fonctionne sans lui en interrogeant Jellyfin toutes les 5 secondes. Le plugin rend le temps de visionnage exact et ajoute les sauts, les marquages, les connexions et la page Mes statistiques."
+        },
+        {
+          "q": "Quelles versions de Jellyfin sont prises en charge ?",
+          "a": "Jellystics dialogue avec Jellyfin via son API standard. La page des prérequis liste les versions prises en charge, pour Jellystics et pour le plugin."
+        },
+        {
+          "q": "Qui peut se connecter à Jellystics ?",
+          "a": "Les administrateurs Jellyfin, avec leur compte Jellyfin. Les autres utilisateurs ont leur propre page Mes statistiques dans Jellyfin."
+        },
+        {
+          "q": "Puis-je garder mon historique Playback Reporting ?",
+          "a": "Oui. Jellystics importe l'historique du plugin Playback Reporting."
+        },
+        {
+          "q": "Est-ce gratuit ?",
+          "a": "Oui, Jellystics est open source et auto-hébergé. Vos données restent sur votre serveur."
+        }
+      ]
+    },
+    "final": {
+      "title": "Offrez à votre serveur Jellyfin les statistiques qu'il mérite.",
+      "primary": "Lire la documentation",
+      "secondary": "Mettre une étoile sur GitHub"
+    }
+  },
+  "footer": {
+    "tagline": "Des statistiques précises pour votre serveur Jellyfin.",
+    "product": "Produit",
+    "docs": "Documentation",
+    "project": "Projet",
+    "releases": "Versions",
+    "pluginRepo": "Plugin Jellyfin",
+    "grafana": "Tableau de bord Grafana",
+    "credits": "Crédits des images",
+    "license": "Jellystics est open source. Jellystics n'est pas affilié au projet Jellyfin.",
+    "links": {
+      "start": "Bien démarrer",
+      "plugin": "Plugin Jellyfin",
+      "integrations": "Intégrations",
+      "help": "Dépannage"
+    }
+  },
+  "credits": {
+    "title": "Crédits des images",
+    "lead": "Les captures d'écran de ce site montrent des données de démonstration construites à partir de films, séries et musiques du domaine public ou sous licence libre. Merci à leurs auteurs.",
+    "work": "Œuvre",
+    "author": "Auteur",
+    "license": "Licence",
+    "source": "Source",
+    "empty": "Aucune image tierce n'est encore utilisée."
+  }
+}

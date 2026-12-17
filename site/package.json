@@ -4,11 +4,11 @@
   "type": "module",
   "packageManager": "pnpm@11.5.2",
   "scripts": {
-    "docs:dev": "vitepress dev",
-    "docs:build": "vitepress build",
-    "docs:preview": "vitepress preview"
+    "build": "node build.mjs",
+    "dev": "node build.mjs --watch --serve"
   },
   "devDependencies": {
-    "vitepress": "1.6.4"
+    "marked": "^17.0.1",
+    "shiki": "^3.20.0"
   }
 }

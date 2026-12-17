@@ -1,0 +1,3 @@
+allowBuilds:
+  # prebuilt binaries (@img/sharp-*): no install script needed
+  sharp: false

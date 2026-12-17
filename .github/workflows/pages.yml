@@ -35,10 +35,12 @@ jobs:
           cache-dependency-path: site/pnpm-lock.yaml
       - uses: actions/configure-pages@v5
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run docs:build
+      - run: pnpm run build
+        env:
+          SITE_BASE: /jellystics/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site/.vitepress/dist
+          path: site/dist
 
   deploy:
     needs: build

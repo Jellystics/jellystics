@@ -1,0 +1,9 @@
+[
+  { "section": "getting-started", "title": "Getting started", "pages": ["introduction", "how-it-works", "requirements", "install", "first-login", "install-plugin", "first-steps", "update"] },
+  { "section": "dashboard", "title": "Using the dashboard", "pages": ["navigation", "overview", "live", "history", "libraries", "media-pages", "users", "recaps", "insights", "discover", "playback"] },
+  { "section": "plugin", "title": "Jellyfin plugin", "pages": ["overview", "install", "configuration", "tracking", "collected-data", "sync", "my-statistics", "api"] },
+  { "section": "integrations", "title": "Integrations", "pages": ["prometheus", "grafana", "metrics", "webhooks", "push-notifications", "import-playback-reporting"] },
+  { "section": "administration", "title": "Administration", "pages": ["settings", "tasks", "backup-restore", "logs", "api-keys", "sign-in-and-sessions", "reverse-proxy", "environment-variables"] },
+  { "section": "help", "title": "Help", "pages": ["troubleshooting", "faq", "glossary"] },
+  { "section": "reference", "title": "Reference", "pages": ["http-api", "development"] }
+]
