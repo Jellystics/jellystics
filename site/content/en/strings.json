@@ -1,0 +1,337 @@
+{
+  "meta": {
+    "title": "Jellystics: precise statistics for Jellyfin",
+    "description": "Jellystics is a self-hosted statistics dashboard for Jellyfin: real watch time recorded by a Jellyfin plugin, the full history, insights per title and per user, live sessions, Prometheus metrics and a \"My statistics\" page for every user."
+  },
+  "nav": {
+    "features": "Features",
+    "plugin": "Plugin",
+    "docs": "Documentation",
+    "github": "GitHub",
+    "search": "Search",
+    "searchDocs": "Search the documentation",
+    "theme": "Switch between dark and light theme",
+    "language": "Language",
+    "menu": "Menu",
+    "skip": "Skip to content"
+  },
+  "ui": {
+    "copy": "Copy",
+    "copied": "Copied",
+    "zoom": "Enlarge the screenshot",
+    "onThisPage": "On this page",
+    "prev": "Previous",
+    "next": "Next",
+    "edit": "Edit this page on GitHub",
+    "notTranslated": "This page is not translated yet: you are reading the English version.",
+    "searchPlaceholder": "Search the documentation…",
+    "searchEmpty": "Type to search titles, sections and text.",
+    "noResults": "No results for",
+    "close": "Close",
+    "backHome": "Back to the home page",
+    "notFoundTitle": "Page not found",
+    "notFoundText": "This page does not exist or has moved.",
+    "callouts": {
+      "tip": "Tip",
+      "note": "Note",
+      "warning": "Warning",
+      "danger": "Danger"
+    }
+  },
+  "llm": {
+    "menu": "Use with an AI assistant",
+    "copyPage": "Copy page",
+    "copyPageHint": "Copy this page as Markdown, ready to paste in ChatGPT, Claude or any LLM",
+    "viewMd": "View as Markdown",
+    "openChatGPT": "Open in ChatGPT",
+    "openClaude": "Open in Claude",
+    "copyAll": "Copy the whole documentation",
+    "llmsTxt": "llms.txt index",
+    "prompt": "Read {url} and help me with Jellystics, the statistics dashboard for Jellyfin. My question:",
+    "intro": "Jellystics is a self-hosted statistics dashboard for Jellyfin, with a companion Jellyfin plugin. Every page below is plain Markdown.",
+    "full": "The whole documentation in one file"
+  },
+  "docsHome": {
+    "title": "Documentation",
+    "lead": "Everything to install Jellystics, connect it to Jellyfin, read every chart and run it day to day. Step by step, with screenshots.",
+    "startTitle": "New to Jellystics?",
+    "startText": "Install it in about ten minutes with Docker Compose, then add the Jellyfin plugin for precise tracking.",
+    "startCta": "Start the installation",
+    "pluginCta": "Install the plugin",
+    "llmTitle": "Ask your AI assistant",
+    "llmText": "Every page can be copied as Markdown. Give the whole documentation to ChatGPT, Claude or a local model in one click.",
+    "pages": "pages"
+  },
+  "landing": {
+    "hero": {
+      "eyebrow": "Open source · Self-hosted · v1.7",
+      "title": "Statistics your Jellyfin server",
+      "titleAccent": "can actually trust.",
+      "lead": "Jellystics records every playback from inside Jellyfin, keeps the whole history and turns it into clear answers: what is watched, by whom, how far, on which device, and what your server goes through to stream it.",
+      "primary": "Get started",
+      "secondary": "View on GitHub",
+      "facts": [
+        "Real watch time, pauses excluded",
+        "Jellyfin plugin",
+        "Prometheus and Grafana",
+        "English, Français, Español"
+      ]
+    },
+    "precision": {
+      "kicker": "Precision first",
+      "title": "Watch time measured, not guessed.",
+      "text": "Most tools poll Jellyfin and estimate. The Jellystics plugin records playbacks from the server's own events, so pauses, buffering and backward seeks never count, and a restart loses at most a few seconds.",
+      "stats": [
+        {
+          "value": "30 s",
+          "label": "really watched before a click becomes a view"
+        },
+        {
+          "value": "≤ 15 s",
+          "label": "lost at most when Jellyfin restarts mid-play"
+        },
+        {
+          "value": "5 s",
+          "label": "live sessions refresh, even without the plugin"
+        },
+        {
+          "value": "0",
+          "label": "seconds counted while paused or buffering"
+        }
+      ]
+    },
+    "features": {
+      "kicker": "Features",
+      "title": "Everything about what is watched on your server.",
+      "items": [
+        {
+          "icon": "chart",
+          "title": "A complete dashboard",
+          "text": "Overview with period comparison, history table and calendar, libraries, movies, series, episodes, artists, albums and tracks."
+        },
+        {
+          "icon": "pointer",
+          "title": "Clicks and views",
+          "text": "Every start is a click, a view needs 30 seconds really watched. Completion, rewatches, resumes and binges are computed per title and per user."
+        },
+        {
+          "icon": "live",
+          "title": "Live sessions",
+          "text": "Who is watching what right now, play method, transcode reasons, outgoing bitrate and concurrent streams through the day."
+        },
+        {
+          "icon": "users",
+          "title": "Users and recaps",
+          "text": "Per-user statistics, tastes, devices, habits and a monthly or yearly recap."
+        },
+        {
+          "icon": "spark",
+          "title": "Insights",
+          "text": "Completion distribution, weekly rhythm, abandoned titles, storage never watched, skipped intros and time to first view."
+        },
+        {
+          "icon": "gauge",
+          "title": "Playback health",
+          "text": "Direct play versus transcode, the reasons behind each transcode, resolutions served, HDR, bitrate and hardware acceleration."
+        },
+        {
+          "icon": "bell",
+          "title": "Notifications",
+          "text": "Discord webhooks for tasks, backups and API keys, plus push notifications on your phone when a play starts or stops."
+        },
+        {
+          "icon": "shield",
+          "title": "Your data, your server",
+          "text": "Signs in with your Jellyfin admin account, keeps sessions like Jellyfin does, backs up and restores in one click."
+        }
+      ]
+    },
+    "tour": {
+      "kicker": "Take the tour",
+      "title": "A dashboard you will want to open.",
+      "items": [
+        {
+          "shot": "overview",
+          "label": "Overview",
+          "text": "Watch time, views, clicks and completion for any period, compared with the previous one."
+        },
+        {
+          "shot": "live",
+          "label": "Live",
+          "text": "Every active stream, its quality and what the server is doing to deliver it."
+        },
+        {
+          "shot": "history",
+          "label": "History",
+          "text": "Every play with its user, device, method and completion. Filter, sort and export to CSV."
+        },
+        {
+          "shot": "movie",
+          "label": "Titles",
+          "text": "Where people stop, how many sittings it takes, who finished it."
+        },
+        {
+          "shot": "user",
+          "label": "Users",
+          "text": "What each person watches, when, on which device, and how it compares."
+        },
+        {
+          "shot": "insights",
+          "label": "Insights",
+          "text": "Patterns across your whole library: rhythm, completion, abandoned titles."
+        },
+        {
+          "shot": "playback",
+          "label": "Playback",
+          "text": "Transcodes, their reasons, resolutions, HDR and bitrate."
+        }
+      ]
+    },
+    "how": {
+      "kicker": "How it works",
+      "title": "Two pieces, one clear picture.",
+      "text": "The plugin lives inside Jellyfin and records what happens. Jellystics stores it in PostgreSQL, computes the statistics and serves the dashboard.",
+      "jellyfin": "Jellyfin server",
+      "plugin": "Jellystics plugin",
+      "pluginSub": "records playbacks, skips, logins and marks",
+      "core": "Jellystics",
+      "coreSub": "Go server + PostgreSQL",
+      "outputs": [
+        "Dashboard",
+        "My statistics in Jellyfin",
+        "Prometheus and Grafana",
+        "Webhooks and push"
+      ],
+      "fallback": "No plugin yet? Jellystics also polls Jellyfin every 5 seconds, so it works from minute one.",
+      "coreText": "stores every play in PostgreSQL and computes the statistics",
+      "outputsLabel": "Results"
+    },
+    "plugin": {
+      "kicker": "The Jellyfin plugin",
+      "title": "Installed in Jellyfin in two minutes.",
+      "text": "Add the Jellystics repository to Jellyfin and install the plugin: Jellystics detects it and links it on its own. From then on every play is recorded at the source.",
+      "points": [
+        "Playback tracked from server events, not estimated",
+        "Intro skips, seeks, marks as played and logins",
+        "Survives restarts, catches up after an outage",
+        "A \"My statistics\" page in every user's avatar menu"
+      ],
+      "cta": "Plugin guide"
+    },
+    "me": {
+      "kicker": "For every user",
+      "title": "Everyone gets their own statistics.",
+      "text": "Each Jellyfin user finds \"My statistics\" in their avatar menu. It is served on the Jellyfin address, uses their Jellyfin session and only ever shows their own data.",
+      "cta": "About My statistics"
+    },
+    "integrations": {
+      "kicker": "Integrations",
+      "title": "Fits in the stack you already run.",
+      "items": [
+        {
+          "icon": "flame",
+          "title": "Prometheus",
+          "text": "A /metrics endpoint protected by an API key."
+        },
+        {
+          "icon": "grid",
+          "title": "Grafana",
+          "text": "A ready-made dashboard to import."
+        },
+        {
+          "icon": "message",
+          "title": "Discord webhooks",
+          "text": "Task, backup and API key events in your channel."
+        },
+        {
+          "icon": "phone",
+          "title": "Push notifications",
+          "text": "Install the dashboard as an app and get notified."
+        },
+        {
+          "icon": "import",
+          "title": "Playback Reporting import",
+          "text": "Bring the history of the old plugin with you."
+        },
+        {
+          "icon": "archive",
+          "title": "Backups",
+          "text": "Scheduled backups, one-click restore."
+        }
+      ]
+    },
+    "start": {
+      "kicker": "Quick start",
+      "title": "Up and running in ten minutes.",
+      "steps": [
+        "Save this file as docker-compose.yml and set the passwords.",
+        "Run docker compose up -d and open port 3000.",
+        "Enter your Jellyfin address and an API key, then sign in with a Jellyfin admin account."
+      ],
+      "cta": "Full installation guide"
+    },
+    "llm": {
+      "kicker": "Built for AI assistants",
+      "title": "Stuck? Ask your assistant, with the right docs.",
+      "text": "Every documentation page has a Copy page button and opens in ChatGPT or Claude in one click. The whole documentation is also available as llms.txt and llms-full.txt.",
+      "copyAll": "Copy the whole documentation",
+      "llmsTxt": "Open llms.txt"
+    },
+    "faq": {
+      "title": "Questions",
+      "items": [
+        {
+          "q": "Do I need the plugin?",
+          "a": "No. Jellystics works without it by polling Jellyfin every 5 seconds. The plugin makes watch time exact and adds skips, marks, logins and the My statistics page."
+        },
+        {
+          "q": "Which Jellyfin versions are supported?",
+          "a": "Jellystics talks to Jellyfin through its standard API. The requirements page lists the supported versions, for Jellystics and for the plugin."
+        },
+        {
+          "q": "Who can sign in to Jellystics?",
+          "a": "Jellyfin administrators, with their Jellyfin account. Other users get their own My statistics page inside Jellyfin."
+        },
+        {
+          "q": "Can I keep my Playback Reporting history?",
+          "a": "Yes. Jellystics imports the history of the Playback Reporting plugin."
+        },
+        {
+          "q": "Is it free?",
+          "a": "Yes, Jellystics is open source and self-hosted. Your data stays on your server."
+        }
+      ]
+    },
+    "final": {
+      "title": "Give your Jellyfin server the statistics it deserves.",
+      "primary": "Read the documentation",
+      "secondary": "Star on GitHub"
+    }
+  },
+  "footer": {
+    "tagline": "Precise statistics for your Jellyfin server.",
+    "product": "Product",
+    "docs": "Documentation",
+    "project": "Project",
+    "releases": "Releases",
+    "pluginRepo": "Jellyfin plugin",
+    "grafana": "Grafana dashboard",
+    "credits": "Image credits",
+    "license": "Jellystics is open source. Jellystics is not affiliated with the Jellyfin project.",
+    "links": {
+      "start": "Getting started",
+      "plugin": "Jellyfin plugin",
+      "integrations": "Integrations",
+      "help": "Troubleshooting"
+    }
+  },
+  "credits": {
+    "title": "Image credits",
+    "lead": "The screenshots on this site show demo data built from public-domain and freely licensed films, series and music. Thanks to their authors.",
+    "work": "Work",
+    "author": "Author",
+    "license": "License",
+    "source": "Source",
+    "empty": "No third-party images are used yet."
+  }
+}
