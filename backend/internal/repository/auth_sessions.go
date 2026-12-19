@@ -29,8 +29,7 @@ func (r *authSessionRepo) Get(ctx context.Context, id string) (*models.AuthSessi
 }
 
 // Touch updates last_seen_at, and last_validated_at when validated is true.
-func (r *authSessionRepo) Touch(ctx context.Context, id string, validated bool) error {
-	now := time.Now()
+func (r *authSessionRepo) Touch(ctx context.Context, id string, validated bool, now time.Time) error {
 	updates := map[string]any{"last_seen_at": now}
 	if validated {
 		updates["last_validated_at"] = now

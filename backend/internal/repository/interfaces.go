@@ -227,7 +227,9 @@ type ActivityEntry struct {
 type AuthSessionRepository interface {
 	Create(ctx context.Context, s *models.AuthSession) error
 	Get(ctx context.Context, id string) (*models.AuthSession, error)
-	Touch(ctx context.Context, id string, validated bool) error
+	// Touch records that the session was seen (and, when validated, that its
+	// Jellyfin token was just checked) at the given time.
+	Touch(ctx context.Context, id string, validated bool, at time.Time) error
 	Delete(ctx context.Context, id string) error
 	// ListIdle returns sessions not seen since before.
 	ListIdle(ctx context.Context, before time.Time) ([]models.AuthSession, error)

@@ -263,7 +263,7 @@ func TestAuthenticate_ConcurrentRevalidationAsksJellyfinOnce(t *testing.T) {
 	wg.Wait()
 	fj.mu.Lock()
 	defer fj.mu.Unlock()
-	if fj.meCalls > 2 { // 1 in the ideal case; a late goroutine may start a second check
+	if fj.meCalls != 1 {
 		t.Errorf("Jellyfin asked %d times, want 1", fj.meCalls)
 	}
 }
@@ -286,5 +286,64 @@ func TestAuthenticate_DatabaseDownKeepsSession(t *testing.T) {
 	tok, _ := svc.sign(Claims{UserId: "u1", IsAdmin: true, SessionId: "sid"})
 	if _, err := svc.Authenticate(context.Background(), tok); !errors.Is(err, ErrAuthUnavailable) {
 		t.Fatalf("err = %v, want ErrAuthUnavailable", err)
+	}
+}
+
+// A burst of requests on a session Jellyfin has just revoked: every request is
+// refused, none of them is let through on a stale copy, and Jellyfin is asked
+// only once.
+func TestAuthenticate_ConcurrentRevalidationOfRevokedSession(t *testing.T) {
+	svc, fj, clock := setup(t)
+	ctx := context.Background()
+	tok, _ := svc.Login(ctx, "alice", "good", "d1", "")
+	fj.mu.Lock()
+	delete(fj.tokens, "tok-alice")
+	fj.meCalls = 0
+	fj.mu.Unlock()
+	*clock = clock.Add(revalidateEvery + time.Second)
+
+	var wg sync.WaitGroup
+	errs := make([]error, 20)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = svc.Authenticate(ctx, tok)
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if !errors.Is(err, ErrSessionExpired) {
+			t.Errorf("request %d: err = %v, want ErrSessionExpired", i, err)
+		}
+	}
+	fj.mu.Lock()
+	defer fj.mu.Unlock()
+	if fj.meCalls != 1 {
+		t.Errorf("Jellyfin asked %d times, want 1", fj.meCalls)
+	}
+}
+
+// Sessions are checked once per window, not once per request.
+func TestAuthenticate_RevalidatesOncePerWindow(t *testing.T) {
+	svc, fj, clock := setup(t)
+	ctx := context.Background()
+	tok, _ := svc.Login(ctx, "alice", "good", "d1", "")
+	fj.mu.Lock()
+	fj.meCalls = 0
+	fj.mu.Unlock()
+	for window := 1; window <= 3; window++ {
+		*clock = clock.Add(revalidateEvery + time.Second)
+		for i := 0; i < 5; i++ {
+			if _, err := svc.Authenticate(ctx, tok); err != nil {
+				t.Fatalf("window %d: %v", window, err)
+			}
+		}
+		fj.mu.Lock()
+		got := fj.meCalls
+		fj.mu.Unlock()
+		if got != window {
+			t.Errorf("after window %d: Jellyfin asked %d times, want %d", window, got, window)
+		}
 	}
 }
