@@ -140,7 +140,10 @@ func newRSEnv(t *testing.T) *rsEnv {
 	db := testutil.NewDB(t)
 	repos := repository.New(db)
 	jf := newRSFakeJF(t)
-	cfgRow, _ := repos.Config.Get(context.Background())
+	cfgRow, err := repos.Config.Get(context.Background())
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
 	host, key := jf.URL, rsJFAPIKey
 	cfgRow.JFHost, cfgRow.JFApiKey = &host, &key
 	if err := repos.Config.Save(context.Background(), cfgRow); err != nil {

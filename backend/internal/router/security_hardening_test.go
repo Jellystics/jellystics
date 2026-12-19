@@ -576,7 +576,10 @@ func saveKeys(t *testing.T, keys ...string) *gin.Engine {
 		ks = append(ks, map[string]string{"key": k, "name": fmt.Sprint("k", i)})
 	}
 	raw, _ := json.Marshal(ks)
-	cfg, _ := repos.Config.Get(context.Background())
+	cfg, err := repos.Config.Get(context.Background())
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
 	cfg.ApiKeys = datatypes.JSON(raw)
 	if err := repos.Config.Save(context.Background(), cfg); err != nil {
 		t.Fatal(err)
