@@ -80,25 +80,25 @@ func actsSelect() string {
 	              ELSE COALESCE(cal."Genres", ct."Genres") END
 	  END AS genres,
 	  ` + started + ` AS started_at,
-	  COALESCE(a."EndedAt", ` + started + ` + make_interval(secs => COALESCE(a."PlaybackDuration", 0)::float8)) AS ended_at,
+	  COALESCE(a."EndedAt", ` + started + ` + make_interval(secs => GREATEST(COALESCE(a."PlaybackDuration", 0), 0)::float8)) AS ended_at,
 	  ` + statsql.LocalTS("a") + ` AS local_ts,
-	  COALESCE(a."PlaybackDuration", 0)::bigint AS duration,
+	  GREATEST(COALESCE(a."PlaybackDuration", 0), 0)::bigint AS duration, -- negative (corrupt) counters read as 0
 	  a."IsView" AS is_view,
 	  COALESCE(NULLIF(a."PlayMethod", ''), 'Unknown') AS play_method,
 	  a."Client" AS client,
 	  a."DeviceName" AS device_name,
 	  ` + runtimeTicks + ` AS runtime_ticks,
-	  a."PositionTicksEnd" AS pos_end,
+	  CASE WHEN a."PositionTicksEnd" < 0 THEN 0 ELSE a."PositionTicksEnd" END AS pos_end, -- negative -> 0
 	  a."NowPlayingItemId" AS now_playing_item_id,
 	  a."NowPlayingItemName" AS now_playing_item_name,
 	  a."SeriesName" AS series_name,
-	  COALESCE(a."PausedSeconds", 0)::bigint AS paused_seconds,
+	  GREATEST(COALESCE(a."PausedSeconds", 0), 0)::bigint AS paused_seconds, -- negative -> 0
 	  a."ApplicationVersion" AS app_version,
-	  a."PositionTicksStart" AS pos_start,
+	  CASE WHEN a."PositionTicksStart" < 0 THEN 0 ELSE a."PositionTicksStart" END AS pos_start, -- negative -> 0
 	  COALESCE(a."PluginOpen", false) AS plugin_open,
 	  COALESCE(a."PluginOpen" = false, false) AS plugin_closed,
-	  a."SeekCount" AS seek_count,
-	  a."SkippedSeconds" AS skipped_seconds,
+	  CASE WHEN a."SeekCount" < 0 THEN 0 ELSE a."SeekCount" END AS seek_count, -- negative -> 0
+	  CASE WHEN a."SkippedSeconds" < 0 THEN 0 ELSE a."SkippedSeconds" END AS skipped_seconds, -- negative -> 0
 	  a."PlayedToCompletion" AS played_to_completion,
 	  CASE WHEN a."MediaType" IN ('Movie', 'Episode') AND ` + runtimeTicks + ` >= ` + fmt.Sprint(ptcMinRuntimeTicks) + `
 	       THEN a."PlayedToCompletion" END AS trusted_ptc

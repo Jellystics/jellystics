@@ -528,7 +528,6 @@ func TestRealistic_Stats_CalendarCapsItemsPerDay(t *testing.T) {
 
 // A corrupt negative PlaybackDuration must not make history rows or totals negative.
 func TestRealistic_Stats_NegativeDurationIsClamped(t *testing.T) {
-	t.Skip("BUG-2: a row with PlaybackDuration=-5 is returned by /history with watchSeconds=-5 and lowers the watch-time totals (no clamp to 0)")
 	db := seedHand(t)
 	neg := int64(-5)
 	r := rlRow("d-neg", "a", "Alice", "m1", "Movie", rlUTC(t, "2024-01-15T10:00:00Z"), 100, 6000, "DirectPlay", "Web", "Chrome")
