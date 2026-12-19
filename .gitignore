@@ -44,3 +44,6 @@ docs/superpowers/
 
 # Local runtime data (backups, imports)
 backend/data/
+
+# Backups written by tests relative to the package directory
+backend/internal/**/data/
