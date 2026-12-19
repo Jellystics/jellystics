@@ -448,7 +448,6 @@ func TestRealistic_SlowJellyfinDoesNotCloseOrHang(t *testing.T) {
 // Jellyfin lists the same session twice: the tick must neither fail nor
 // double count.
 func TestRealistic_DuplicateSessionsInResponse(t *testing.T) {
-	t.Skip("BUG-1: a /Sessions answer listing the same session Id twice makes the watchdog batch upsert fail (ON CONFLICT cannot affect row a second time) on every tick: nothing is tracked, plays are lost")
 	d := newDriver(t)
 	s := func(pos int64) jellyfin.SessionInfo { return movieAt("s1", "film", pos, false) }
 	d.tick(0, s(0), s(0))

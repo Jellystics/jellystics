@@ -213,7 +213,6 @@ func TestRealistic_Sync_EmptyPluginIsHealthy(t *testing.T) {
 // checkpoint and its closed version both selected). Nothing must be lost: the
 // last version wins and the run succeeds.
 func TestRealistic_Sync_DuplicateIdInsideOnePage(t *testing.T) {
-	bugSkip(t, "BUG-1: the same play id twice in one plugin page makes UpsertPlays fail (ON CONFLICT DO UPDATE cannot affect row a second time); the cursor never advances and every later run fails again")
 	p := newRawPlugin(t)
 	s, db := newRawService(t, p)
 	open := moviePlay("dup", t0, 20_000)
@@ -244,7 +243,6 @@ func TestRealistic_Sync_DuplicateIdInsideOnePage(t *testing.T) {
 
 // The same duplicate for Playback Reporting imports (a different SQL path).
 func TestRealistic_Sync_DuplicateImportIdInsideOnePage(t *testing.T) {
-	bugSkip(t, "BUG-1: same as above for import-pbr plays (INSERT ... SELECT ... ON CONFLICT from the staging table)")
 	p := newRawPlugin(t)
 	s, db := newRawService(t, p)
 	a := moviePlay("pbr-5", t0, 600_000)
@@ -369,7 +367,6 @@ func TestRealistic_Sync_UnicodeAndLongFieldsRoundTrip(t *testing.T) {
 // A NUL byte in a media name (garbage tags) must not make one row block every
 // play recorded after it: the other plays of the page still have to arrive.
 func TestRealistic_Sync_PoisonRowDoesNotBlockTheBacklog(t *testing.T) {
-	bugSkip(t, "BUG-2: a play name containing a NUL byte makes Postgres reject the whole page; plays before and after it are never stored and the sync is stuck forever")
 	f := newFakePlugin(t)
 	s, db := newTestService(t, f)
 	f.putPlay(moviePlay("good-1", t0, 60_000))

@@ -10,6 +10,7 @@ import (
 	"github.com/Jellystics/Jellystics/internal/database/models"
 	"github.com/Jellystics/Jellystics/internal/jellyfin"
 	"github.com/Jellystics/Jellystics/internal/netutil"
+	"github.com/Jellystics/Jellystics/internal/textutil"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
@@ -559,6 +560,20 @@ func refreshCapture(e *models.JFActivityWatchdog, c capture) {
 	}
 }
 
+// uniqueSessions keeps the first listing of every session Id (order kept).
+func uniqueSessions(in []jellyfin.SessionInfo) []jellyfin.SessionInfo {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]jellyfin.SessionInfo, 0, len(in))
+	for _, s := range in {
+		if _, dup := seen[s.Id]; dup {
+			continue
+		}
+		seen[s.Id] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
 // closedPlay is a play that ended during this poll.
 type closedPlay struct {
 	wd           models.JFActivityWatchdog
@@ -582,6 +597,15 @@ func (s *Service) SessionTick(ctx context.Context) {
 	if err != nil {
 		return // Jellyfin unreachable: keep state, never close plays on errors
 	}
+	// Clean at the door: NUL bytes / broken UTF-8 would make Postgres reject
+	// the writes (and the plugin-play lookups) of the whole tick.
+	for i := range sessions {
+		textutil.Sanitize(&sessions[i])
+	}
+	// Jellyfin may list a session Id twice: the first listing is the one
+	// tracked (one session = one play, no double counting; a batch with a
+	// repeated key would also make the watchdog upsert fail).
+	sessions = uniqueSessions(sessions)
 	s.hub.Emit("sessions", sessions)
 
 	existing, err := s.repos.Watchdog.List(ctx)
