@@ -39,6 +39,9 @@ const (
 	v2DefaultPageSize = 25
 	v2MaxPageSize     = 200
 	v2DateLayout      = "2006-01-02"
+	// v2MaxOffset bounds (page-1)*pageSize: it can never overflow, and larger
+	// pages answer 400 "page too large".
+	v2MaxOffset = 1_000_000_000
 )
 
 var errBadParam = errors.New("invalid parameter")
@@ -160,6 +163,9 @@ func parseV2With(c *gin.Context, now time.Time, ignoreRange bool) (V2Params, err
 			n = v2MaxPageSize
 		}
 		p.PageSize = n
+	}
+	if p.Page-1 > v2MaxOffset/p.PageSize {
+		return p, badParam("page too large")
 	}
 	p.Sort = strings.TrimSpace(c.Query("sort"))
 	p.Desc = parseBool(c.Query("desc"))

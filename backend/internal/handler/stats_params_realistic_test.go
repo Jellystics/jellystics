@@ -117,7 +117,6 @@ func TestRealistic_Stats_ExtremeButValidParams(t *testing.T) {
 // A page number so large that (page-1)*pageSize overflows must not turn into
 // a database error.
 func TestRealistic_Stats_HugePageNumberIsNot500(t *testing.T) {
-	t.Skip("BUG-1: page=9223372036854775807&pageSize=200 overflows (page-1)*pageSize, OFFSET -400 -> HTTP 500 on /history and /libraries/:id")
 	db := seedHand(t)
 	for _, q := range []string{
 		"page=9223372036854775807&pageSize=25",
