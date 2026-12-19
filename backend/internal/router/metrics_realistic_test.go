@@ -365,7 +365,6 @@ func TestRealistic_Metrics_EscapingAndHomonyms(t *testing.T) {
 // A real user whose name equals the suffix generated for a homonym ("Twin
 // (2)") must not turn the whole /metrics into an HTTP 500.
 func TestRealistic_Metrics_HomonymSuffixCollision(t *testing.T) {
-	t.Skip("BUG-1: labelDeduper suffix \"Twin (2)\" collides with a real user named \"Twin (2)\" -> duplicate label set -> /metrics returns 500 for every metric")
 	db := testutil.NewDB(t)
 	fx := seedRealistic(t, db)
 	if err := db.Exec(`INSERT INTO jf_users ("Id","Name") VALUES ('u-real2','Twin (2)')`).Error; err != nil {
@@ -405,7 +404,6 @@ func homonymEnv(t *testing.T) (*exporterEnv, func(user string, k int)) {
 
 // The label of a user must not move to another user when the data changes.
 func TestRealistic_Metrics_HomonymLabelsStable(t *testing.T) {
-	t.Skip("BUG-2: homonym labels (\"Twin\" / \"Twin (2)\") are assigned by rank of views, so they swap users when the ranking changes")
 	env, add := homonymEnv(t)
 	before := env.mustScrape(t)
 	// Only h1 (the user with fewer views) plays more and overtakes h2.
@@ -431,7 +429,6 @@ func TestRealistic_Metrics_HomonymLabelsStable(t *testing.T) {
 
 // Every user-labelled family must give the same label to the same user.
 func TestRealistic_Metrics_HomonymLabelsAgreeAcrossFamilies(t *testing.T) {
-	t.Skip("BUG-3: jellystics_user_play_method_views assigns the \"Twin\" label to homonyms in unordered SQL row order, disagreeing with jellyfin_plays_by_user_total")
 	env, add := homonymEnv(t)
 	before := env.mustScrape(t)
 	add("h1", 4)
@@ -550,7 +547,6 @@ func TestRealistic_Metrics_PartialOnMissingLibraryTable(t *testing.T) {
 // zeros: a counter dropping to 0 looks like a reset (and a flat 0 like "no
 // one watches").
 func TestRealistic_Metrics_FailedQueryDoesNotExportZeros(t *testing.T) {
-	t.Skip("BUG-4: when a query fails the exporter still exports jellystics_views/clicks/watch_seconds, completed_plays, binge_sessions, plays_by_media_type as 0 (fake zeros) instead of omitting the series")
 	db := testutil.NewDB(t)
 	fx := seedRealistic(t, db)
 	if err := db.Exec(`ALTER TABLE jf_music_tracks RENAME TO jf_music_tracks_gone`).Error; err != nil {
@@ -835,7 +831,6 @@ func TestRealistic_Metrics_CardinalityBounded(t *testing.T) {
 
 // The per-user x playback-method family follows the user cap.
 func TestRealistic_Metrics_UserPlayMethodCardinality(t *testing.T) {
-	t.Skip("BUG-5: jellystics_user_play_method_views has no LIMIT (600 users -> 600 users exported, cap is 500) and exports users absent from the capped jellystics_user_views")
 	ex := cardinalityExposition(t)
 	b := ex.byLabel("jellystics_user_views", "user")
 	users := map[string]bool{}

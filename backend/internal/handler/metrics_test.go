@@ -194,10 +194,10 @@ func TestMetrics_RenameMusicCompletionBinge(t *testing.T) {
 
 	m := gatherMetrics(t, db)
 	// u1: 3 rich-seed views + 3 binge episodes, under its current name only.
-	if !hasSample(m["jellyfin_plays_by_user_total"], "user=Alicia 6") {
-		t.Errorf("plays_by_user = %v, want user=Alicia 6 (one series per id)", m["jellyfin_plays_by_user_total"])
+	if !hasSample(m["jellyfin_plays_by_user_total"], "user=Alicia (u1) 6") {
+		t.Errorf("plays_by_user = %v, want user=Alicia (u1) 6 (one series per id)", m["jellyfin_plays_by_user_total"])
 	}
-	if !hasSample(m["jellyfin_plays_by_user_total"], "user=Alicia (2) 1") {
+	if !hasSample(m["jellyfin_plays_by_user_total"], "user=Alicia (u9) 1") {
 		t.Errorf("plays_by_user = %v, want deduped label for the second Alicia", m["jellyfin_plays_by_user_total"])
 	}
 	if !hasSample(m["jellyfin_plays_by_media_type_total"], "type=Audio 1") {

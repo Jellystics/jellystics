@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/repository"
+	"github.com/Jellystics/Jellystics/internal/statsql"
 	"github.com/prometheus/client_golang/prometheus"
 	"gorm.io/gorm"
 )
@@ -150,7 +152,19 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 	defer c.mu.Unlock()
 
 	if c.snapshot == nil || time.Since(c.snapshotAt) >= c.ttl {
-		c.snapshot, c.snapshotAt = c.gather(), time.Now()
+		snap := c.gather()
+		if c.failedQueries() > 0 {
+			// A snapshot with failed sections is served once and never cached:
+			// the next scrape recomputes, so a recovered database is visible
+			// immediately instead of after the TTL.
+			c.snapshot, c.snapshotAt = nil, time.Time{}
+			for _, m := range snap {
+				ch <- m
+			}
+			ch <- prometheus.MustNewConstMetric(c.cacheAge, prometheus.GaugeValue, 0)
+			return
+		}
+		c.snapshot, c.snapshotAt = snap, time.Now()
 	}
 	for _, m := range c.snapshot {
 		ch <- m
@@ -164,11 +178,35 @@ func (c *MetricsCollector) SetCacheTTL(d time.Duration) { c.ttl = d }
 
 // query runs one metrics query. A failure is logged and counted per section
 // (jellystics_exporter_query_errors) instead of silently dropping the series.
-func (c *MetricsCollector) query(ctx context.Context, section string, dest any, q string, args ...any) {
+// It reports whether the query succeeded: callers must not export derived
+// values (zeros included) for a failed query.
+func (c *MetricsCollector) query(ctx context.Context, section string, dest any, q string, args ...any) bool {
 	if err := c.db.WithContext(ctx).Raw(q, args...).Scan(dest).Error; err != nil {
 		log.Printf("metrics: %s: %v", section, err)
 		c.queryErrors[section]++
+		return false
 	}
+	return true
+}
+
+// rosterQuery loads a label roster. A failure is only logged: the families
+// built on the same tables fail (and are counted) on their own queries, and
+// the labels then fall back to the rows actually exported.
+func (c *MetricsCollector) rosterQuery(ctx context.Context, dest any, q string, args ...any) bool {
+	if err := c.db.WithContext(ctx).Raw(q, args...).Scan(dest).Error; err != nil {
+		log.Printf("metrics: label roster: %v", err)
+		return false
+	}
+	return true
+}
+
+// failedQueries is the number of failed queries in the last gather.
+func (c *MetricsCollector) failedQueries() int {
+	n := 0
+	for _, v := range c.queryErrors {
+		n += v
+	}
+	return n
 }
 
 // gather computes a full snapshot of every metric.
@@ -211,12 +249,19 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 	}
 
 	// ── Per-user stats ────────────────────────────────────────────────────────
+	// One series per user id. Labels come from one roster shared by every
+	// user-labelled family (see labeler), so a label always means one user.
+	userLabels := c.userLabeler(ctx)
 	if users, err := c.repos.Stats.GetTopUsers(ctx, 500); err == nil {
-		// One series per user id (labelled with the current name); a name shared
-		// by two ids gets a suffix so label sets never collide.
-		userLabels := labelDeduper{}
+		if userLabels == nil {
+			entries := make([]labelEntry, 0, len(users))
+			for _, u := range users {
+				entries = append(entries, labelEntry{u.UserId, u.UserName})
+			}
+			userLabels = newLabeler(entries)
+		}
 		for _, u := range users {
-			name := userLabels.unique(u.UserName)
+			name := userLabels.label(u.UserId, u.UserName)
 			ch <- prometheus.MustNewConstMetric(c.playsByUser, prometheus.CounterValue, float64(u.TotalPlays), name)
 			ch <- prometheus.MustNewConstMetric(c.hoursByUser, prometheus.CounterValue, u.TotalHours, name)
 		}
@@ -227,20 +272,29 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 
 	// ── Per-library stats (views) ─────────────────────────────────────────────
 	type libRow struct {
+		Id         string
 		Name       string
 		TotalPlays int
 	}
 	var libRows []libRow
 	q, args := acts().sql(`
-		SELECT l."Name" AS name, ` + aggPlays + ` AS total_plays
+		SELECT l."Id" AS id, COALESCE(l."Name", 'Unknown') AS name, ` + aggPlays + ` AS total_plays
 		FROM acts JOIN jf_libraries l ON l."Id" = acts.library_id AND l.archived = false
 		GROUP BY l."Id", l."Name"
-		ORDER BY total_plays DESC
+		ORDER BY total_plays DESC, l."Id"
 		LIMIT 100`)
-	c.query(ctx, "library", &libRows, q, args...)
-	libLabels := labelDeduper{}
-	for _, l := range libRows {
-		ch <- prometheus.MustNewConstMetric(c.playsByLibrary, prometheus.CounterValue, float64(l.TotalPlays), libLabels.unique(l.Name))
+	libLabels := c.libraryLabeler(ctx)
+	if c.query(ctx, "library", &libRows, q, args...) {
+		if libLabels == nil {
+			entries := make([]labelEntry, 0, len(libRows))
+			for _, l := range libRows {
+				entries = append(entries, labelEntry{l.Id, l.Name})
+			}
+			libLabels = newLabeler(entries)
+		}
+		for _, l := range libRows {
+			ch <- prometheus.MustNewConstMetric(c.playsByLibrary, prometheus.CounterValue, float64(l.TotalPlays), libLabels.label(l.Id, l.Name))
+		}
 	}
 
 	// ── Media type (views): Movie, Series (episodes), Audio (music tracks) ────
@@ -250,7 +304,7 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 	}
 	var typeRows []typeRow
 	q, args = acts().sql(`SELECT media_type, ` + aggPlays + ` AS count FROM acts GROUP BY media_type`)
-	c.query(ctx, "media_type", &typeRows, q, args...)
+	typeOK := c.query(ctx, "media_type", &typeRows, q, args...)
 	totals := map[string]int{"Audio": 0, "Movie": 0, "Series": 0}
 	for _, r := range typeRows {
 		switch r.MediaType {
@@ -263,6 +317,9 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		}
 	}
 	for t, count := range totals {
+		if !typeOK {
+			break // failed query: no series rather than fake zeros
+		}
 		ch <- prometheus.MustNewConstMetric(c.playsByMediaType, prometheus.CounterValue, float64(count), t)
 	}
 
@@ -274,7 +331,7 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 	var clientRows []clientRow
 	q, args = acts().where(`a."Client" IS NOT NULL AND a."Client" <> ''`).sql(`
 		SELECT client, ` + aggPlays + ` AS count FROM acts
-		GROUP BY client ORDER BY count DESC LIMIT 50`)
+		GROUP BY client ORDER BY count DESC, client LIMIT 50`)
 	c.query(ctx, "client", &clientRows, q, args...)
 	for _, r := range clientRows {
 		ch <- prometheus.MustNewConstMetric(c.playsByClient, prometheus.CounterValue, float64(r.Count), r.Client)
@@ -343,15 +400,16 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		SELECT COUNT(*) FILTER (WHERE ` + completedCond + `)::int AS completed,
 		       COUNT(*) FILTER (WHERE NOT (` + completedCond + `))::int AS abandoned
 		FROM completion`)
-	c.query(ctx, "completion", &comp, q, args...)
-	total := comp.Completed + comp.Abandoned
-	rate := 0.0
-	if total > 0 {
-		rate = float64(comp.Completed) / float64(total) * 100
+	if c.query(ctx, "completion", &comp, q, args...) {
+		total := comp.Completed + comp.Abandoned
+		rate := 0.0
+		if total > 0 {
+			rate = float64(comp.Completed) / float64(total) * 100
+		}
+		ch <- prometheus.MustNewConstMetric(c.completedPlays, prometheus.CounterValue, float64(comp.Completed))
+		ch <- prometheus.MustNewConstMetric(c.abandonedPlays, prometheus.CounterValue, float64(comp.Abandoned))
+		ch <- prometheus.MustNewConstMetric(c.completionRate, prometheus.GaugeValue, rate)
 	}
-	ch <- prometheus.MustNewConstMetric(c.completedPlays, prometheus.CounterValue, float64(comp.Completed))
-	ch <- prometheus.MustNewConstMetric(c.abandonedPlays, prometheus.CounterValue, float64(comp.Abandoned))
-	ch <- prometheus.MustNewConstMetric(c.completionRate, prometheus.GaugeValue, rate)
 
 	// ── Inventory and unwatched items by type ─────────────────────────────────
 	type invRow struct {
@@ -387,8 +445,9 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 	// ── Binge sessions (same definition as /stats/getBingeStats) ──────────────
 	var bingeCount int
 	q, args = acts().where(`a."MediaType" = 'Episode'`).sql(bingeCTE + `SELECT COUNT(*)::int FROM binge_sessions`)
-	c.query(ctx, "binge", &bingeCount, q, args...)
-	ch <- prometheus.MustNewConstMetric(c.bingeSessions, prometheus.CounterValue, float64(bingeCount))
+	if c.query(ctx, "binge", &bingeCount, q, args...) {
+		ch <- prometheus.MustNewConstMetric(c.bingeSessions, prometheus.CounterValue, float64(bingeCount))
+	}
 
 	// ── Active sessions ───────────────────────────────────────────────────────
 	if sessions, err := c.repos.Watchdog.List(ctx); err == nil {
@@ -398,17 +457,124 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		c.queryErrors["live"]++
 	}
 
-	c.collectV2(ctx, ch)
+	c.collectV2(ctx, ch, userLabels, libLabels)
 }
 
-// labelDeduper makes label values unique within one metric family (duplicate
-// label sets make the whole /metrics scrape fail).
-type labelDeduper map[string]int
+// labelEntry is one entity (user, library) that owns a label value.
+type labelEntry struct{ id, name string }
 
-func (d labelDeduper) unique(v string) string {
-	d[v]++
-	if n := d[v]; n > 1 {
-		return fmt.Sprintf("%s (%d)", v, n)
+// labeler gives every entity of one kind a label value that is unique, stable
+// and independent of the data (ranking, insertion order). Duplicate label sets
+// would make the whole /metrics scrape fail.
+//   - an entity whose name is unique keeps its name as label;
+//   - entities sharing a name ALL get "<name> (<id prefix>)", derived from the
+//     id, so a label follows one entity over time and never moves to another;
+//   - a generated label that equals an existing label (a real entity named
+//     "Twin (2)" or "Twin (ab12cd34)") is extended until it is unique.
+//
+// The same labeler is shared by every family labelled by that entity, so the
+// same label designates the same entity everywhere.
+type labeler struct {
+	byID map[string]string
+	used map[string]bool
+}
+
+const labelIDPrefix = 8
+
+func newLabeler(entries []labelEntry) *labeler {
+	l := &labeler{byID: map[string]string{}, used: map[string]bool{}}
+	byName := map[string][]string{}
+	for _, e := range entries {
+		if _, dup := l.byID[e.id]; dup {
+			continue
+		}
+		l.byID[e.id] = "" // mark as seen
+		byName[e.name] = append(byName[e.name], e.id)
 	}
+	// Unique names first: they always keep their plain name.
+	var shared []labelEntry
+	for name, ids := range byName {
+		if len(ids) == 1 {
+			l.byID[ids[0]] = name
+			l.used[name] = true
+			continue
+		}
+		for _, id := range ids {
+			shared = append(shared, labelEntry{id, name})
+		}
+	}
+	sort.Slice(shared, func(i, j int) bool { return shared[i].id < shared[j].id })
+	for _, e := range shared {
+		l.byID[e.id] = l.generate(e.name, e.id)
+	}
+	return l
+}
+
+func (l *labeler) generate(name, id string) string {
+	short := id
+	if len(short) > labelIDPrefix {
+		short = short[:labelIDPrefix]
+	}
+	if short == "" {
+		short = "none"
+	}
+	cand := name + " (" + short + ")"
+	if l.used[cand] {
+		cand = name + " (" + id + ")"
+	}
+	for n := 2; l.used[cand]; n++ {
+		cand = fmt.Sprintf("%s (%s #%d)", name, id, n)
+	}
+	l.used[cand] = true
+	return cand
+}
+
+// label returns the label of entity id. An id missing from the roster (it
+// appeared between two queries) is registered on the fly with a unique label.
+func (l *labeler) label(id, name string) string {
+	if v, ok := l.byID[id]; ok {
+		return v
+	}
+	v := name
+	if l.used[v] {
+		v = l.generate(name, id)
+	} else {
+		l.used[v] = true
+	}
+	l.byID[id] = v
 	return v
+}
+
+// userLabeler builds the label roster of every user with counted playbacks
+// (same name resolution as GetTopUsers). nil when the query failed.
+func (c *MetricsCollector) userLabeler(ctx context.Context) *labeler {
+	var rows []struct{ Id, Name string }
+	ok := c.rosterQuery(ctx, &rows, `
+		SELECT COALESCE(a."UserId", '') AS id,
+		       COALESCE(MAX(u."Name"), MAX(a."UserName"), a."UserId", 'Unknown') AS name
+		FROM jf_playback_activity a
+		LEFT JOIN jf_users u ON u."Id" = a."UserId"
+		WHERE `+statsql.MediaFilter("a")+`
+		GROUP BY a."UserId"`)
+	if !ok {
+		return nil
+	}
+	entries := make([]labelEntry, 0, len(rows))
+	for _, r := range rows {
+		entries = append(entries, labelEntry{r.Id, r.Name})
+	}
+	return newLabeler(entries)
+}
+
+// libraryLabeler builds the label roster of the non-archived libraries.
+func (c *MetricsCollector) libraryLabeler(ctx context.Context) *labeler {
+	var rows []struct{ Id, Name string }
+	if !c.rosterQuery(ctx, &rows, `SELECT "Id" AS id, COALESCE("Name", 'Unknown') AS name FROM jf_libraries WHERE archived = false`) {
+		return nil
+	}
+	entries := make([]labelEntry, 0, len(rows))
+	for _, r := range rows {
+		entries = append(entries, labelEntry{r.Id, r.Name})
+	}
+	return newLabeler(entries)
 }

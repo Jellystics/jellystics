@@ -76,14 +76,18 @@ type metricDim struct {
 	name, label string
 	join, where string
 	key, value  string // GROUP BY expression and label expression
+	id          string // entity id expression when several entities can share a label ("" = the label is the key)
 	limit       int
 }
 
+// userLimit caps every per-user family (user_views, user_play_method_views ...).
+const userLimit = 500
+
 var metricDims = []metricDim{
-	{name: "user", label: "user", key: "user_id", value: "COALESCE(MAX(user_name), 'Unknown')", limit: 500},
+	{name: "user", label: "user", key: "user_id", id: "COALESCE(user_id, '')", value: "COALESCE(MAX(user_name), 'Unknown')", limit: userLimit},
 	{name: "library", label: "library",
 		join: `JOIN jf_libraries l ON l."Id" = acts.library_id AND l.archived = false`,
-		key:  `l."Id"`, value: `COALESCE(MAX(l."Name"), 'Unknown')`, limit: 100},
+		key:  `l."Id"`, id: `l."Id"`, value: `COALESCE(MAX(l."Name"), 'Unknown')`, limit: 100},
 	{name: "media_type", label: "type", key: "display_type", value: "display_type", limit: 10},
 	{name: "client", label: "client", where: `client IS NOT NULL AND client <> ''`,
 		key: "client", value: "client", limit: 50},
@@ -91,6 +95,7 @@ var metricDims = []metricDim{
 }
 
 type dimRow struct {
+	Id    string
 	Label string
 	Views int64
 	Watch int64
@@ -106,7 +111,11 @@ type metricLabelCount struct {
 }
 
 // collectV2 exports the jellystics_* series.
-func (c *MetricsCollector) collectV2(ctx context.Context, ch chan<- prometheus.Metric) {
+//
+// A section whose query failed exports NO series (never a fake zero) and is
+// counted in jellystics_exporter_query_errors. userLabels / libLabels are the
+// rosters shared with the jellyfin_* families (nil when unavailable).
+func (c *MetricsCollector) collectV2(ctx context.Context, ch chan<- prometheus.Metric, userLabels, libLabels *labeler) {
 	// ── Totals ────────────────────────────────────────────────────────────────
 	var overall struct {
 		Views, Clicks, Watch, Paused, Seeks int64
@@ -120,69 +129,116 @@ func (c *MetricsCollector) collectV2(ctx context.Context, ch chan<- prometheus.M
 		       COALESCE(SUM(seek_count) FILTER (WHERE plugin_closed), 0)::bigint AS seeks,
 		       MAX(ended_at) AS last_play
 		FROM acts`)
-	c.query(ctx, "overall", &overall, q, args...)
-	c.gauge(ch, "views", float64(overall.Views))
-	c.gauge(ch, "clicks", float64(overall.Clicks))
-	c.gauge(ch, "watch_seconds", float64(overall.Watch))
-	c.gauge(ch, "paused_seconds", float64(overall.Paused))
-	c.gauge(ch, "seeks", float64(overall.Seeks))
-	if overall.LastPlay != nil {
-		c.gauge(ch, "last_play_timestamp_seconds", float64(overall.LastPlay.Unix()))
+	if c.query(ctx, "overall", &overall, q, args...) {
+		c.gauge(ch, "views", float64(overall.Views))
+		c.gauge(ch, "clicks", float64(overall.Clicks))
+		c.gauge(ch, "watch_seconds", float64(overall.Watch))
+		c.gauge(ch, "paused_seconds", float64(overall.Paused))
+		c.gauge(ch, "seeks", float64(overall.Seeks))
+		if overall.LastPlay != nil {
+			c.gauge(ch, "last_play_timestamp_seconds", float64(overall.LastPlay.Unix()))
+		}
 	}
 
 	var pauses int64
 	q, args = acts().sql(`SELECT COALESCE(SUM(q."PauseCount"), 0)::bigint FROM acts JOIN jf_playback_activity q ON q."Id" = acts.id`)
-	c.query(ctx, "quality", &pauses, q, args...)
-	c.gauge(ch, "pauses", float64(pauses))
+	if c.query(ctx, "quality", &pauses, q, args...) {
+		c.gauge(ch, "pauses", float64(pauses))
+	}
 
 	var rows, size int64
-	c.query(ctx, "database", &rows, `SELECT COUNT(*)::bigint FROM jf_playback_activity`)
-	c.query(ctx, "database", &size, `SELECT pg_database_size(current_database())::bigint`)
-	c.gauge(ch, "playback_rows", float64(rows))
-	c.gauge(ch, "database_size_bytes", float64(size))
+	if c.query(ctx, "database", &rows, `SELECT COUNT(*)::bigint FROM jf_playback_activity`) {
+		c.gauge(ch, "playback_rows", float64(rows))
+	}
+	if c.query(ctx, "database", &size, `SELECT pg_database_size(current_database())::bigint`) {
+		c.gauge(ch, "database_size_bytes", float64(size))
+	}
 
 	// ── Breakdowns ────────────────────────────────────────────────────────────
+	topUsers := map[string]string{} // user id -> label, for the users exported below
+	userDimOK := false
 	for _, dim := range metricDims {
 		where := ""
 		if dim.where != "" {
 			where = "WHERE " + dim.where
 		}
+		idExpr := "''"
+		if dim.id != "" {
+			idExpr = dim.id
+		}
 		var out []dimRow
 		q, args = acts().sql(`
-			SELECT ` + dim.value + ` AS label,
+			SELECT ` + idExpr + ` AS id, ` + dim.value + ` AS label,
 			       COUNT(*) FILTER (WHERE is_view)::bigint AS views,
 			       COALESCE(SUM(duration), 0)::bigint AS watch
 			FROM acts ` + dim.join + ` ` + where + `
 			GROUP BY ` + dim.key + `
-			ORDER BY views DESC, watch DESC
+			ORDER BY views DESC, watch DESC, ` + dim.key + ` NULLS LAST
 			LIMIT ` + strconv.Itoa(dim.limit))
-		c.query(ctx, "dimensions", &out, q, args...)
-		labels := labelDeduper{}
+		if !c.query(ctx, "dimensions", &out, q, args...) {
+			continue
+		}
+		// Entities keyed by an id (users, libraries) share one label roster
+		// with the jellyfin_* families; the others are keyed by their (unique)
+		// label value.
+		var lab *labeler
+		switch dim.name {
+		case "user":
+			lab = userLabels
+		case "library":
+			lab = libLabels
+		}
+		if dim.id != "" && lab == nil {
+			entries := make([]labelEntry, 0, len(out))
+			for _, r := range out {
+				entries = append(entries, labelEntry{r.Id, r.Label})
+			}
+			lab = newLabeler(entries)
+		}
 		for _, r := range out {
-			name := labels.unique(r.Label)
+			name := r.Label
+			if dim.id != "" {
+				name = lab.label(r.Id, r.Label)
+			}
+			if dim.name == "user" {
+				topUsers[r.Id] = name
+			}
 			c.gauge(ch, dim.name+"_views", float64(r.Views), name)
 			c.gauge(ch, dim.name+"_watch_seconds", float64(r.Watch), name)
+		}
+		if dim.name == "user" {
+			userDimOK = true
+			if userLabels == nil {
+				userLabels = lab
+			}
 		}
 	}
 
 	// ── User × playback method ────────────────────────────────────────────────
+	// Same users, same labels and same cap as jellystics_user_views: only the
+	// users exported there get a series here.
 	var um []struct {
-		UserId, User, Method string
-		Views                int64
+		UserId, Method string
+		Views          int64
 	}
 	q, args = acts().sql(`
-		SELECT user_id, COALESCE(MAX(user_name), 'Unknown') AS "user", play_method AS method,
-		       COUNT(*) FILTER (WHERE is_view)::bigint AS views
-		FROM acts GROUP BY user_id, play_method
-		HAVING COUNT(*) FILTER (WHERE is_view) > 0`)
-	c.query(ctx, "user_play_method", &um, q, args...)
-	userNames := map[string]string{}
-	userLabels := labelDeduper{}
-	for _, r := range um {
-		if _, ok := userNames[r.UserId]; !ok {
-			userNames[r.UserId] = userLabels.unique(r.User)
+		SELECT user_id AS user_id, play_method AS method, COUNT(*) FILTER (WHERE is_view)::bigint AS views
+		FROM acts
+		WHERE user_id IN (
+			SELECT user_id FROM acts GROUP BY user_id
+			ORDER BY COUNT(*) FILTER (WHERE is_view) DESC, COALESCE(SUM(duration), 0) DESC, user_id NULLS LAST
+			LIMIT ` + strconv.Itoa(userLimit) + `)
+		GROUP BY user_id, play_method
+		HAVING COUNT(*) FILTER (WHERE is_view) > 0
+		ORDER BY user_id NULLS LAST, play_method`)
+	if userDimOK && c.query(ctx, "user_play_method", &um, q, args...) {
+		for _, r := range um {
+			name, ok := topUsers[r.UserId]
+			if !ok {
+				continue // not exported in jellystics_user_views
+			}
+			c.gauge(ch, "user_play_method_views", float64(r.Views), name, r.Method)
 		}
-		c.gauge(ch, "user_play_method_views", float64(r.Views), userNames[r.UserId], r.Method)
 	}
 
 	// ── Playback quality (views) ──────────────────────────────────────────────
