@@ -1,7 +1,8 @@
-/* Scroll container for both axes so the sticky header has something to stick to. */
+/* Scroll container for both axes so the sticky header has something to stick to. The header sits above
+   positioned cell content (avatars, artwork, row links) that would otherwise paint over it. */
 .wrap { overflow: auto; max-height: 70vh; }
 .table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
-.table th { text-align: left; font-weight: 550; font-size: var(--fs-sm); color: var(--ink-3); padding: 8px var(--s-4); border-bottom: 1px solid var(--border); white-space: nowrap; background: var(--surface); position: sticky; top: 0; }
+.table th { text-align: left; font-weight: 550; font-size: var(--fs-sm); color: var(--ink-3); padding: 8px var(--s-4); border-bottom: 1px solid var(--border); white-space: nowrap; background: var(--surface); position: sticky; top: 0; z-index: 1; }
 .sortBtn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; }
 .sortBtn:hover { color: var(--ink); }
 .sortBtn:focus-visible { box-shadow: var(--focus); border-radius: var(--r-sm); }
