@@ -64,6 +64,13 @@ func (r *playbackRepo) RestorePlays(ctx context.Context, rows []models.JFPlaybac
 		if err := tx.Table(tmp).CreateInBatches(&uniq, 500).Error; err != nil {
 			return err
 		}
+		// A fresh temp table has no statistics: without them the planner
+		// assumes a handful of rows and runs the "same play" probe below as
+		// a nested loop over the whole table, which takes minutes once both
+		// sides hold tens of thousands of plays.
+		if err := tx.Exec(`ANALYZE ` + tmp).Error; err != nil {
+			return err
+		}
 		del := tx.Exec(`
 			DELETE FROM ` + tmp + ` t
 			WHERE NOT EXISTS (SELECT 1 FROM jf_playback_activity x WHERE x."Id" = t."Id")

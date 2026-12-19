@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -428,7 +429,7 @@ func (p *restorePlan) add(table string, raw json.RawMessage) error {
 //	Old Jellystics:     [{"jf_table":[rows...]},...]
 //	Jellystat:          [{"tableName":"jf_table","rows":[rows...]},...]
 func parseBackup(data []byte) (*restorePlan, error) {
-	trimmed := bytes.TrimSpace(data)
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))) // editors may add a UTF-8 BOM
 	if len(trimmed) == 0 {
 		return nil, invalidf("backup file is empty")
 	}
@@ -709,6 +710,14 @@ var backupFloatFields = map[string]struct{}{
 }
 
 func unmarshalBackupRows(rawRows json.RawMessage, target any) error {
+	// Fast path: well-typed rows decode directly into the model, without the
+	// intermediate generic copy (which costs several times the file size in
+	// memory on a large backup). Only rows carrying numbers as strings (older
+	// exports) fall back to the normalizing path below.
+	if err := json.Unmarshal(rawRows, target); err == nil {
+		return nil
+	}
+	reflect.ValueOf(target).Elem().SetZero() // drop what the failed attempt half decoded
 	var rows []map[string]any
 	// UseNumber keeps integers above 2^53 (ticks) exact instead of rounding
 	// them through float64.
