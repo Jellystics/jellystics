@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -23,6 +25,12 @@ import (
 
 const backupDir = "./data/backups"
 const importDir = "./data/imports"
+
+// backupFormatVersion is written in every backup. Version 1 (no "version"
+// key) lacked archived rows, orphan catalog rows and jf_item_info; all of
+// those files are still restorable. A file announcing a newer version is
+// refused rather than half understood.
+const backupFormatVersion = 2
 
 // restoreTimeout bounds a restore, which runs detached from the request so a
 // browser disconnect cannot stop it halfway.
@@ -151,85 +159,58 @@ func createBackupFile(ctx context.Context, repos *repository.Container) (string,
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
+	// One consistent read-only snapshot: tables written by the tracker while
+	// the backup runs cannot disagree with each other.
+	//
+	// The backup is faithful: archived rows (media removed from Jellyfin but
+	// still referenced by the history) and catalog rows whose parent is
+	// missing are exported too, with their archived flag unchanged, so
+	// backup + restore on an empty database gives back the same rows. The UI
+	// List* methods hide those rows, hence the dedicated BackupCatalog.
 	backupData := []map[string]any{}
-
-	// --- jf_libraries ---
-	libs, err := repos.Library.List(ctx)
-	if err != nil {
-		return "", fmt.Errorf("failed to read jf_libraries: %w", err)
-	}
-	backupData = append(backupData, map[string]any{"jf_libraries": libs})
-
-	// --- jf_library_items (all items across all libraries) ---
-	allItems := []models.JFLibraryItem{}
-	for _, lib := range libs {
-		items, err := repos.Item.ListByParent(ctx, lib.Id)
+	err := repos.Snapshot(ctx, func(view *repository.Container) error {
+		cat, err := view.BackupCatalog(ctx)
 		if err != nil {
-			return "", fmt.Errorf("failed to read jf_library_items for %s: %w", lib.Id, err)
+			return err
 		}
-		allItems = append(allItems, items...)
-	}
-	backupData = append(backupData, map[string]any{"jf_library_items": allItems})
-
-	// --- jf_library_seasons ---
-	allSeasons := []models.JFLibrarySeason{}
-	for _, item := range allItems {
-		t := ""
-		if item.Type != nil {
-			t = *item.Type
-		}
-		if t != "Series" {
-			continue
-		}
-		seasons, err := repos.Season.ListBySeries(ctx, item.Id)
+		users, err := view.User.List(ctx)
 		if err != nil {
-			return "", fmt.Errorf("failed to read jf_library_seasons for %s: %w", item.Id, err)
+			return fmt.Errorf("failed to read jf_users: %w", err)
 		}
-		allSeasons = append(allSeasons, seasons...)
-	}
-	backupData = append(backupData, map[string]any{"jf_library_seasons": allSeasons})
-
-	// --- jf_library_episodes ---
-	allEpisodes := []models.JFLibraryEpisode{}
-	for _, item := range allItems {
-		t := ""
-		if item.Type != nil {
-			t = *item.Type
-		}
-		if t != "Series" {
-			continue
-		}
-		eps, err := repos.Episode.ListBySeries(ctx, item.Id)
+		activities, err := view.Playback.List(ctx, 0)
 		if err != nil {
-			return "", fmt.Errorf("failed to read jf_library_episodes for %s: %w", item.Id, err)
+			return fmt.Errorf("failed to read jf_playback_activity: %w", err)
 		}
-		allEpisodes = append(allEpisodes, eps...)
-	}
-	backupData = append(backupData, map[string]any{"jf_library_episodes": allEpisodes})
-
-	// --- jf_users ---
-	users, err := repos.User.List(ctx)
+		// Only plugin rows not yet merged into jf_playback_activity are
+		// kept: merged ones already live in the plays.
+		pluginData, err := view.PluginData.ListUnimported(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to read jf_playback_reporting_plugin_data: %w", err)
+		}
+		if pluginData == nil {
+			pluginData = []models.JFPluginData{}
+		}
+		if users == nil {
+			users = []models.JFUser{}
+		}
+		if activities == nil {
+			activities = []models.JFPlaybackActivity{}
+		}
+		backupData = append(backupData,
+			map[string]any{"jf_libraries": cat.Libraries},
+			map[string]any{"jf_library_items": cat.Items},
+			map[string]any{"jf_library_seasons": cat.Seasons},
+			map[string]any{"jf_library_episodes": cat.Episodes},
+			map[string]any{"jf_users": users},
+			map[string]any{"jf_playback_activity": activities},
+			map[string]any{"jf_playback_reporting_plugin_data": pluginData},
+			map[string]any{"jf_item_info": cat.ItemInfo},
+		)
+		return nil
+	})
 	if err != nil {
-		return "", fmt.Errorf("failed to read jf_users: %w", err)
+		return "", err
 	}
-	backupData = append(backupData, map[string]any{"jf_users": users})
-
-	// --- jf_playback_activity ---
-	activities, err := repos.Playback.List(ctx, 0)
-	if err != nil {
-		return "", fmt.Errorf("failed to read jf_playback_activity: %w", err)
-	}
-	backupData = append(backupData, map[string]any{"jf_playback_activity": activities})
-
-	// --- jf_playback_reporting_plugin_data ---
-	pluginData, _ := repos.PluginData.ListUnimported(ctx)
-	if pluginData == nil {
-		pluginData = []models.JFPluginData{}
-	}
-	backupData = append(backupData, map[string]any{"jf_playback_reporting_plugin_data": pluginData})
-
-	// --- jf_item_info (no ListAll available, include empty) ---
-	backupData = append(backupData, map[string]any{"jf_item_info": []any{}})
 
 	// Build file name matching old backend format: "backup_YYYY-MM-DD HH-mm-ss.json"
 	name := fmt.Sprintf("backup_%s.json", time.Now().Local().Format("2006-01-02 15-04-05"))
@@ -320,8 +301,305 @@ func pruneOldBackups() {
 	}
 }
 
+// restorePlan is a backup file fully decoded and validated in memory, before
+// anything is written to the database.
+type restorePlan struct {
+	users    []models.JFUser
+	libs     []models.JFLibrary
+	items    []models.JFLibraryItem
+	seasons  []models.JFLibrarySeason
+	episodes []models.JFLibraryEpisode
+	itemInfo []models.JFItemInfo
+	plugin   []models.JFPluginData
+	plays    []models.JFPlaybackActivity
+	// unknown counts rows of tables this version does not restore (legacy
+	// tables); they are reported but not inserted.
+	unknown map[string]int
+	// known lists the supported tables present in the file.
+	known map[string]bool
+}
+
+// errInvalidBackup marks a file that is not a usable backup (HTTP 400).
+type errInvalidBackup struct{ msg string }
+
+func (e errInvalidBackup) Error() string { return e.msg }
+
+func invalidf(format string, a ...any) error {
+	return errInvalidBackup{fmt.Sprintf(format, a...)}
+}
+
+// decodeRows decodes the rows of one table. A missing or null list is an
+// empty table; anything but a list of objects is an invalid backup.
+func decodeRows[T any](table string, raw json.RawMessage) ([]T, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil, nil
+	}
+	var rows []T
+	if err := unmarshalBackupRows(raw, &rows); err != nil {
+		return nil, invalidf("invalid rows for table %s: %v", table, err)
+	}
+	return rows, nil
+}
+
+// lastWins removes duplicated keys (the last row wins): one INSERT ... ON
+// CONFLICT cannot touch the same row twice.
+func lastWins[T any](rows []T, key func(T) string) []T {
+	if len(rows) < 2 {
+		return rows
+	}
+	pos := make(map[string]int, len(rows))
+	out := make([]T, 0, len(rows))
+	for _, r := range rows {
+		k := key(r)
+		if i, ok := pos[k]; ok {
+			out[i] = r
+			continue
+		}
+		pos[k] = len(out)
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *restorePlan) add(table string, raw json.RawMessage) error {
+	var err error
+	appendRows := func(known bool) {
+		if known {
+			p.known[table] = true
+		}
+	}
+	switch table {
+	case "jf_users":
+		var rows []models.JFUser
+		rows, err = decodeRows[models.JFUser](table, raw)
+		p.users = append(p.users, rows...)
+		appendRows(true)
+	case "jf_libraries":
+		var rows []models.JFLibrary
+		rows, err = decodeRows[models.JFLibrary](table, raw)
+		p.libs = append(p.libs, rows...)
+		appendRows(true)
+	case "jf_library_items":
+		var rows []models.JFLibraryItem
+		rows, err = decodeRows[models.JFLibraryItem](table, raw)
+		p.items = append(p.items, rows...)
+		appendRows(true)
+	case "jf_library_seasons":
+		var rows []models.JFLibrarySeason
+		rows, err = decodeRows[models.JFLibrarySeason](table, raw)
+		p.seasons = append(p.seasons, rows...)
+		appendRows(true)
+	case "jf_library_episodes":
+		var rows []models.JFLibraryEpisode
+		rows, err = decodeRows[models.JFLibraryEpisode](table, raw)
+		p.episodes = append(p.episodes, rows...)
+		appendRows(true)
+	case "jf_item_info":
+		var rows []models.JFItemInfo
+		rows, err = decodeRows[models.JFItemInfo](table, raw)
+		p.itemInfo = append(p.itemInfo, rows...)
+		appendRows(true)
+	case "jf_playback_reporting_plugin_data":
+		var rows []models.JFPluginData
+		rows, err = decodeRows[models.JFPluginData](table, raw)
+		p.plugin = append(p.plugin, rows...)
+		appendRows(true)
+	case "jf_playback_activity":
+		var rows []models.JFPlaybackActivity
+		rows, err = decodeRows[models.JFPlaybackActivity](table, raw)
+		p.plays = append(p.plays, rows...)
+		appendRows(true)
+	default:
+		var rows []json.RawMessage
+		if json.Unmarshal(raw, &rows) == nil {
+			p.unknown[table] += len(rows)
+		} else {
+			p.unknown[table] += 0
+		}
+	}
+	return err
+}
+
+// parseBackup recognises the three supported formats, validates the file and
+// decodes every supported table. It never touches the database, so a bad
+// file is rejected before the first write.
+//
+//	Jellystics:         {"source":"Jellystics","version":2,"data":[{"jf_table":[rows...]},...]}
+//	Old Jellystics:     [{"jf_table":[rows...]},...]
+//	Jellystat:          [{"tableName":"jf_table","rows":[rows...]},...]
+func parseBackup(data []byte) (*restorePlan, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return nil, invalidf("backup file is empty")
+	}
+	var tables []map[string]json.RawMessage
+	switch trimmed[0] {
+	case '{':
+		var envelope struct {
+			Source  string          `json:"source"`
+			Version *int            `json:"version"`
+			Data    json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(trimmed, &envelope); err != nil {
+			return nil, invalidf("invalid backup format: %v", err)
+		}
+		if envelope.Source != "Jellystics" {
+			return nil, invalidf("not a Jellystics backup (missing \"source\":\"Jellystics\")")
+		}
+		if envelope.Version != nil && *envelope.Version > backupFormatVersion {
+			return nil, invalidf("backup format version %d is newer than the supported version %d", *envelope.Version, backupFormatVersion)
+		}
+		if d := bytes.TrimSpace(envelope.Data); len(d) == 0 || string(d) == "null" {
+			return nil, invalidf("invalid Jellystics backup: no data")
+		}
+		if err := json.Unmarshal(envelope.Data, &tables); err != nil {
+			return nil, invalidf("invalid Jellystics backup data: %v", err)
+		}
+	case '[':
+		var rawArray []json.RawMessage
+		if err := json.Unmarshal(trimmed, &rawArray); err != nil {
+			return nil, invalidf("invalid backup format: %v", err)
+		}
+		entries := make([]map[string]json.RawMessage, len(rawArray))
+		isJellystat := false
+		for i, raw := range rawArray {
+			if err := json.Unmarshal(raw, &entries[i]); err != nil || entries[i] == nil {
+				return nil, invalidf("invalid backup format: entry %d is not an object", i)
+			}
+			if i == 0 {
+				_, isJellystat = entries[i]["tableName"]
+			}
+		}
+		if !isJellystat {
+			tables = entries
+			break
+		}
+		for _, entry := range entries {
+			var name string
+			if json.Unmarshal(entry["tableName"], &name) != nil || name == "" {
+				continue
+			}
+			rows := entry["rows"]
+			if rows == nil {
+				rows = entry["data"]
+			}
+			tables = append(tables, map[string]json.RawMessage{name: rows})
+		}
+	default:
+		return nil, invalidf("invalid backup format: not a JSON object or array")
+	}
+
+	plan := &restorePlan{unknown: map[string]int{}, known: map[string]bool{}}
+	for _, entry := range tables {
+		for name, raw := range entry {
+			if err := plan.add(name, raw); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if len(plan.known) == 0 {
+		return nil, invalidf("invalid backup: it contains none of the tables Jellystics can restore")
+	}
+	plan.users = lastWins(plan.users, func(r models.JFUser) string { return r.Id })
+	plan.libs = lastWins(plan.libs, func(r models.JFLibrary) string { return r.Id })
+	plan.items = lastWins(plan.items, func(r models.JFLibraryItem) string { return r.Id })
+	plan.seasons = lastWins(plan.seasons, func(r models.JFLibrarySeason) string { return r.Id })
+	plan.episodes = lastWins(plan.episodes, func(r models.JFLibraryEpisode) string { return r.Id })
+	plan.itemInfo = lastWins(plan.itemInfo, func(r models.JFItemInfo) string { return r.Id })
+	plan.plugin = lastWins(plan.plugin, func(r models.JFPluginData) string { return r.RowId })
+	for i := range plan.plays {
+		if plan.plays[i].Source == "" {
+			plan.plays[i].Source = "restore"
+		}
+	}
+	return plan, nil
+}
+
+// apply writes the whole plan in ONE transaction: on any error nothing is
+// kept. It returns the restored row count per table.
+func (p *restorePlan) apply(ctx context.Context, repos *repository.Container, logf func(string)) (map[string]int, error) {
+	restored := map[string]int{}
+	err := repos.Transaction(ctx, func(tx *repository.Container) error {
+		step := func(table string, n int, fn func() error) error {
+			if !p.known[table] {
+				return nil
+			}
+			if n > 0 {
+				if err := fn(); err != nil {
+					return fmt.Errorf("failed to restore table %s: %w", table, err)
+				}
+			}
+			restored[table] = n
+			logf(fmt.Sprintf("Restored %s: %d rows", table, n))
+			return nil
+		}
+		if err := step("jf_users", len(p.users), func() error { return tx.User.Upsert(ctx, p.users) }); err != nil {
+			return err
+		}
+		if err := step("jf_libraries", len(p.libs), func() error { return tx.Library.Upsert(ctx, p.libs) }); err != nil {
+			return err
+		}
+		if err := step("jf_library_items", len(p.items), func() error { return tx.Item.Upsert(ctx, p.items) }); err != nil {
+			return err
+		}
+		if err := step("jf_library_seasons", len(p.seasons), func() error { return tx.Season.Upsert(ctx, p.seasons) }); err != nil {
+			return err
+		}
+		if err := step("jf_library_episodes", len(p.episodes), func() error { return tx.Episode.Upsert(ctx, p.episodes) }); err != nil {
+			return err
+		}
+		if err := step("jf_item_info", len(p.itemInfo), func() error { return tx.ItemInfo.Upsert(ctx, p.itemInfo) }); err != nil {
+			return err
+		}
+		if err := step("jf_playback_reporting_plugin_data", len(p.plugin), func() error { return tx.PluginData.Upsert(ctx, p.plugin) }); err != nil {
+			return err
+		}
+		if !p.known["jf_playback_activity"] {
+			return nil
+		}
+		n, skipped, err := tx.Playback.RestorePlays(ctx, p.plays)
+		if err != nil {
+			return fmt.Errorf("failed to restore table jf_playback_activity: %w", err)
+		}
+		restored["jf_playback_activity"] = n
+		if skipped > 0 {
+			restored["jf_playback_activity_skipped"] = skipped
+			logf(fmt.Sprintf("Skipped %d jf_playback_activity rows: the same plays are already recorded by another source", skipped))
+		}
+		logf(fmt.Sprintf("Restored jf_playback_activity: %d rows", n))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for name, n := range p.unknown {
+		restored[name] = n
+	}
+	return restored, nil
+}
+
+// restoreErrorStatus: a row the database refuses (data exception 22xxx,
+// integrity violation 23xxx, cardinality 21xxx) is the file's fault (422);
+// anything else is a server error.
+func restoreErrorStatus(err error) int {
+	var inv errInvalidBackup
+	if errors.As(err, &inv) {
+		return http.StatusBadRequest
+	}
+	var sqlState interface{ SQLState() string }
+	if errors.As(err, &sqlState) {
+		switch code := sqlState.SQLState(); {
+		case strings.HasPrefix(code, "22"), strings.HasPrefix(code, "23"), strings.HasPrefix(code, "21"):
+			return http.StatusUnprocessableEntity
+		}
+	}
+	return http.StatusInternalServerError
+}
+
 // GET /backup/restore/:filename
-// Restores supported tables from a backup JSON file.
+// Restores supported tables from a backup JSON file. The file is fully
+// validated and decoded first, then written in a single transaction: a failed
+// restore leaves the database exactly as it was.
 func (h *BackupHandler) Restore(c *gin.Context) {
 	filename := filepath.Base(c.Param("filename"))
 	if !strings.HasSuffix(filename, ".json") {
@@ -347,94 +625,24 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 	defer cancel()
 	logID, startTime := h.startLogEntry(ctx, "Import JSON Backup")
 	restoreStart := time.Now()
-	restored := map[string]int{}
-	fail := func(status int, err error) {
+	fail := func(err error) {
+		h.emitLog("ERROR: " + err.Error())
 		h.finishLogEntry(ctx, "Import JSON Backup", logID, startTime, time.Since(restoreStart), err)
-		c.JSON(status, gin.H{"error": err.Error()})
+		c.JSON(restoreErrorStatus(err), gin.H{"error": err.Error()})
 	}
 
-	// Detect format:
-	//   New Jellystics:  {"source":"Jellystics","data":[{"jf_table":[rows...]},…]}
-	//   Old Jellystics:  [{"jf_table":[rows...]},…]
-	//   Jellystat:       [{"tableName":"jf_table","rows":[rows...]},…]
-	var tables []map[string]json.RawMessage
-
-	var envelope struct {
-		Source string          `json:"source"`
-		Data   json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(data, &envelope); err == nil && envelope.Source == "Jellystics" {
-		// New Jellystics envelope
-		if err := json.Unmarshal(envelope.Data, &tables); err != nil {
-			fail(http.StatusBadRequest, fmt.Errorf("invalid Jellystics backup data: %w", err))
-			return
-		}
-	} else {
-		// Try plain array (old Jellystics or Jellystat)
-		var rawArray []json.RawMessage
-		if err := json.Unmarshal(data, &rawArray); err != nil {
-			fail(http.StatusBadRequest, fmt.Errorf("invalid backup format: %w", err))
-			return
-		}
-		// Detect Jellystat format: [{"tableName":"...","rows":[...]}]
-		isJellystat := false
-		if len(rawArray) > 0 {
-			var probe map[string]json.RawMessage
-			if json.Unmarshal(rawArray[0], &probe) == nil {
-				_, isJellystat = probe["tableName"]
-			}
-		}
-		if isJellystat {
-			type jellystatEntry struct {
-				TableName string          `json:"tableName"`
-				Rows      json.RawMessage `json:"rows"`
-				Data      json.RawMessage `json:"data"`
-			}
-			for _, raw := range rawArray {
-				var entry jellystatEntry
-				if err := json.Unmarshal(raw, &entry); err != nil || entry.TableName == "" {
-					continue
-				}
-				rows := entry.Rows
-				if rows == nil {
-					rows = entry.Data
-				}
-				tables = append(tables, map[string]json.RawMessage{entry.TableName: rows})
-			}
-		} else {
-			// Old Jellystics: [{"jf_table": [...]}]
-			for _, raw := range rawArray {
-				var entry map[string]json.RawMessage
-				if err := json.Unmarshal(raw, &entry); err != nil {
-					continue
-				}
-				tables = append(tables, entry)
-			}
-		}
+	plan, err := parseBackup(data)
+	data = nil // let the raw file go before the (large) write phase
+	if err != nil {
+		fail(err)
+		return
 	}
 
 	h.emitLog("Starting restore...")
-	for _, tableEntry := range tables {
-		for tableName, rawRows := range tableEntry {
-			var count, skipped int
-			var err error
-			if tableName == "jf_playback_activity" {
-				count, skipped, err = restorePlays(ctx, h.repos, rawRows)
-			} else {
-				count, err = restoreTableData(ctx, h.repos, tableName, rawRows)
-			}
-			if skipped > 0 {
-				restored[tableName+"_skipped"] = skipped
-				h.emitLog(fmt.Sprintf("Skipped %d %s rows: the same plays are already recorded by another source", skipped, tableName))
-			}
-			if err != nil {
-				h.emitLog(fmt.Sprintf("ERROR restoring %s: %s", tableName, err.Error()))
-				fail(http.StatusInternalServerError, fmt.Errorf("failed to restore table %s: %w", tableName, err))
-				return
-			}
-			restored[tableName] = count
-			h.emitLog(fmt.Sprintf("Restored %s: %d rows", tableName, count))
-		}
+	restored, err := plan.apply(ctx, h.repos, h.emitLog)
+	if err != nil {
+		fail(err)
+		return
 	}
 
 	// Run post-restore tasks in background to avoid blocking the HTTP response.
@@ -455,7 +663,12 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 
 	go func() {
 		bgCtx := context.Background()
-		// Restored rows from older versions lack the accurate-tracking columns.
+		// BackfillTracking only fills the accurate-tracking columns (ItemId,
+		// StartedAt, ...) that rows from older backups lack: it touches only
+		// rows where ItemId or StartedAt is NULL and never overwrites values
+		// the backup carried. It therefore runs after the restore commit,
+		// outside the restore transaction: if it fails the restore stays
+		// valid and it will simply be retried by the next restore or sync.
 		if err := h.repos.Playback.BackfillTracking(bgCtx); err != nil {
 			h.emitLog("WARNING: backfill tracking columns: " + err.Error())
 		}
@@ -474,124 +687,6 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 	}()
 
 	c.JSON(http.StatusOK, gin.H{"message": "Restore completed successfully", "restored": restored})
-}
-
-// restorePlays restores jf_playback_activity rows: upsert by Id, skipping new
-// rows that are the same play as an existing row of another source (one
-// play = one row). Returns the restored and skipped counts.
-func restorePlays(ctx context.Context, repos *repository.Container, rawRows json.RawMessage) (int, int, error) {
-	var rows []models.JFPlaybackActivity
-	if err := unmarshalBackupRows(rawRows, &rows); err != nil {
-		return 0, 0, err
-	}
-	for i := range rows {
-		if rows[i].Source == "" {
-			rows[i].Source = "restore"
-		}
-	}
-	return repos.Playback.RestorePlays(ctx, rows)
-}
-
-// restoreTableData restores rows for a specific table using typed repositories.
-// Tables not handled here are counted but not re-inserted.
-func restoreTableData(ctx context.Context, repos *repository.Container, tableName string, rawRows json.RawMessage) (int, error) {
-	switch tableName {
-	case "jf_playback_activity":
-		n, _, err := restorePlays(ctx, repos, rawRows)
-		return n, err
-
-	case "jf_users":
-		var rows []models.JFUser
-		if err := json.Unmarshal(rawRows, &rows); err != nil {
-			return 0, err
-		}
-		if len(rows) > 0 {
-			if err := repos.User.Upsert(ctx, rows); err != nil {
-				return 0, err
-			}
-		}
-		return len(rows), nil
-
-	case "jf_libraries":
-		var rows []models.JFLibrary
-		if err := json.Unmarshal(rawRows, &rows); err != nil {
-			return 0, err
-		}
-		if len(rows) > 0 {
-			if err := repos.Library.Upsert(ctx, rows); err != nil {
-				return 0, err
-			}
-		}
-		return len(rows), nil
-
-	case "jf_library_items":
-		var rows []models.JFLibraryItem
-		if err := unmarshalBackupRows(rawRows, &rows); err != nil {
-			return 0, err
-		}
-		if len(rows) > 0 {
-			if err := repos.Item.Upsert(ctx, rows); err != nil {
-				return 0, err
-			}
-		}
-		return len(rows), nil
-
-	case "jf_library_seasons":
-		var rows []models.JFLibrarySeason
-		if err := json.Unmarshal(rawRows, &rows); err != nil {
-			return 0, err
-		}
-		if len(rows) > 0 {
-			if err := repos.Season.Upsert(ctx, rows); err != nil {
-				return 0, err
-			}
-		}
-		return len(rows), nil
-
-	case "jf_library_episodes":
-		var rows []models.JFLibraryEpisode
-		if err := unmarshalBackupRows(rawRows, &rows); err != nil {
-			return 0, err
-		}
-		if len(rows) > 0 {
-			if err := repos.Episode.Upsert(ctx, rows); err != nil {
-				return 0, err
-			}
-		}
-		return len(rows), nil
-
-	case "jf_item_info":
-		var rows []models.JFItemInfo
-		if err := unmarshalBackupRows(rawRows, &rows); err != nil {
-			return 0, err
-		}
-		if len(rows) > 0 {
-			if err := repos.ItemInfo.Upsert(ctx, rows); err != nil {
-				return 0, err
-			}
-		}
-		return len(rows), nil
-
-	case "jf_playback_reporting_plugin_data":
-		var rows []models.JFPluginData
-		if err := unmarshalBackupRows(rawRows, &rows); err != nil {
-			return 0, err
-		}
-		if len(rows) > 0 {
-			if err := repos.PluginData.Upsert(ctx, rows); err != nil {
-				return 0, err
-			}
-		}
-		return len(rows), nil
-
-	default:
-		// Count without restoring unsupported legacy tables.
-		var rows []json.RawMessage
-		if err := json.Unmarshal(rawRows, &rows); err != nil {
-			return 0, nil
-		}
-		return len(rows), nil
-	}
 }
 
 var backupIntegerFields = map[string]struct{}{
@@ -615,7 +710,11 @@ var backupFloatFields = map[string]struct{}{
 
 func unmarshalBackupRows(rawRows json.RawMessage, target any) error {
 	var rows []map[string]any
-	if err := json.Unmarshal(rawRows, &rows); err != nil {
+	// UseNumber keeps integers above 2^53 (ticks) exact instead of rounding
+	// them through float64.
+	dec := json.NewDecoder(bytes.NewReader(rawRows))
+	dec.UseNumber()
+	if err := dec.Decode(&rows); err != nil {
 		return err
 	}
 	for _, row := range rows {

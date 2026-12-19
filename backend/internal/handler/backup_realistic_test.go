@@ -363,7 +363,6 @@ func TestRealistic_Backup_RestoreIntoNonEmptyDatabase(t *testing.T) {
 // A restore failing half way must leave the database as it was (one
 // transaction): nothing of the file may be half applied.
 func TestRealistic_Backup_FailedRestoreLeavesDatabaseUntouched(t *testing.T) {
-	bugSkip(t, "BUG-3: restore is not atomic: every table is restored in its own transaction, so a failure in a later table (here jf_playback_activity) leaves the earlier tables (users, libraries, items) restored")
 	e := rbNewEnv(t)
 	e.db.Create(&models.JFUser{Id: "keep", Name: str("Existing")})
 	file := `{"source":"Jellystics","data":[
@@ -449,7 +448,6 @@ func TestRealistic_Backup_CorruptFilesAreRejectedCleanly(t *testing.T) {
 // A file that is valid JSON but is not a backup at all must be refused, not
 // reported as a successful restore of 0 rows.
 func TestRealistic_Backup_NotABackupIsNotASuccess(t *testing.T) {
-	bugSkip(t, "BUG-6: valid JSON that is not a backup (null, [1,2,3], {\"source\":\"Jellystics\"} without data) answers 200 \"Restore completed successfully\" with nothing restored")
 	e := rbNewEnv(t)
 	for n, body := range map[string]string{
 		"json-null":        "null",
@@ -532,7 +530,6 @@ func TestRealistic_Backup_ExoticValuesSurvive(t *testing.T) {
 // episodes archived (removed from Jellyfin) are still referenced by the
 // history, and restoring on an empty database must bring them back.
 func TestRealistic_Backup_ArchivedCatalogSurvives(t *testing.T) {
-	bugSkip(t, "BUG-4: backup only lists non-archived libraries/items/seasons/episodes (repos List* filter archived = false), so media removed from Jellyfin disappear from the catalog after backup + restore on an empty database")
 	src := rbNewEnv(t)
 	src.db.Create(&models.JFLibrary{Id: "lib-old", Name: str("Old"), Archived: true})
 	src.db.Create(&models.JFLibraryItem{Id: "gone", Name: str("Deleted movie"), ParentId: str("lib-old"), Type: str("Movie"), Archived: true})
@@ -554,7 +551,6 @@ func TestRealistic_Backup_ArchivedCatalogSurvives(t *testing.T) {
 // Catalog rows that are not under a listed library (item whose ParentId is
 // missing or points to a library that no longer exists) are part of the data.
 func TestRealistic_Backup_OrphanItemsSurvive(t *testing.T) {
-	bugSkip(t, "BUG-4: items are only exported through ListByParent(library), so items with a NULL / unknown ParentId (and their seasons/episodes) are never backed up")
 	src := rbNewEnv(t)
 	src.db.Create(&models.JFLibrary{Id: "lib"})
 	src.db.Create(&models.JFLibraryItem{Id: "orphan-movie", Name: str("Orphan"), Type: str("Movie")})
@@ -575,7 +571,6 @@ func TestRealistic_Backup_OrphanItemsSurvive(t *testing.T) {
 // jf_item_info (file sizes, bitrates, media streams used for the codec and
 // HDR statistics) is part of the data too.
 func TestRealistic_Backup_ItemInfoSurvives(t *testing.T) {
-	bugSkip(t, "BUG-5: the backup always writes jf_item_info as an empty list (\"no ListAll available\"), so item sizes / media streams are lost by backup + restore")
 	src := rbNewEnv(t)
 	src.db.Create(&models.JFItemInfo{Id: "m1", Path: str("/media/film.mkv"), Size: i64(8_000_000_000), Bitrate: i64(9_000_000), MediaStreams: datatypes.JSON(`[{"Type":"Video","Width":3840}]`), Type: str("Movie")})
 	name := src.backup()

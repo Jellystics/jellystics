@@ -4,6 +4,8 @@ import "gorm.io/gorm"
 
 // Container holds all repository implementations.
 type Container struct {
+	db *gorm.DB // set by New; used by Transaction and the backup helpers
+
 	Config      ConfigRepository
 	User        UserRepository
 	Library     LibraryRepository
@@ -28,6 +30,7 @@ type Container struct {
 // New wires all GORM-backed repository implementations.
 func New(db *gorm.DB) *Container {
 	return &Container{
+		db:          db,
 		Config:      &configRepo{db},
 		User:        &userRepo{db},
 		Library:     &libraryRepo{db},
