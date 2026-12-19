@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/Jellystics/Jellystics/internal/statsql"
 )
 
@@ -108,15 +110,31 @@ func actsSelect() string {
 
 // actFilter accumulates WHERE conditions (on jf_playback_activity alias `a`)
 // for the acts CTE.
+//
+// A condition can also carry a "snapshot form": the same predicate written on
+// the columns of acts. When the filter is attached to an actsSnap (a TEMP table
+// holding the acts rows of one request / one scrape) and every condition has
+// such a form, the acts CTE reads the snapshot instead of rebuilding the wide
+// jf_playback_activity x catalog join. A filter holding a condition without
+// snapshot form silently keeps the original path.
 type actFilter struct {
-	conds []string
-	args  []interface{}
+	conds     []string
+	snapConds []string // parallel to conds; "" = no snapshot form
+	args      []interface{}
+	snap      *actsSnap
 }
 
 func acts() *actFilter { return &actFilter{} }
 
 func (f *actFilter) where(cond string, args ...interface{}) *actFilter {
+	return f.whereS(cond, "", args...)
+}
+
+// whereS adds cond (on alias a) and its equivalent snap on the acts columns;
+// both take the same args in the same order.
+func (f *actFilter) whereS(cond, snap string, args ...interface{}) *actFilter {
 	f.conds = append(f.conds, cond)
+	f.snapConds = append(f.snapConds, snap)
 	f.args = append(f.args, args...)
 	return f
 }
@@ -126,25 +144,142 @@ func (f *actFilter) inRange(tr TimeRange) *actFilter {
 		return f
 	}
 	s := statsql.StartedAt("a")
-	return f.where(s+` >= ? AND `+s+` < ?`, tr.From, tr.To)
+	return f.whereS(s+` >= ? AND `+s+` < ?`, `started_at >= ? AND started_at < ?`, tr.From, tr.To)
 }
 
 func (f *actFilter) forUser(userId string) *actFilter {
 	if userId == "" {
 		return f
 	}
-	return f.where(`a."UserId" = ?`, userId)
+	return f.whereS(`a."UserId" = ?`, `user_id = ?`, userId)
 }
 
 // sql returns `WITH acts AS (...) <outer>` and the combined positional args
 // (CTE args first, then outerArgs).
 func (f *actFilter) sql(outer string, outerArgs ...interface{}) (string, []interface{}) {
+	args := append(append([]interface{}{}, f.args...), outerArgs...)
+	if f.snap != nil && f.snapshotable() {
+		// NOT MATERIALIZED: acts may be referenced several times by the outer
+		// query; each reference is a cheap scan of the (thin) snapshot.
+		q := "WITH acts AS NOT MATERIALIZED (SELECT * FROM " + f.snap.table
+		if len(f.snapConds) > 0 {
+			q += " WHERE (" + strings.Join(f.snapConds, ") AND (") + ")"
+		}
+		return q + ")\n" + outer, args
+	}
 	q := actsSelect()
 	for _, c := range f.conds {
 		q += "\n\t  AND " + c
 	}
-	args := append(append([]interface{}{}, f.args...), outerArgs...)
 	return "WITH acts AS (" + q + "\n)\n" + outer, args
+}
+
+// snapshotable reports whether every condition has a snapshot form.
+func (f *actFilter) snapshotable() bool {
+	for _, c := range f.snapConds {
+		if c == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot of acts (TEMP table)
+// ---------------------------------------------------------------------------
+
+// actsSnapTable is the name of the per-connection TEMP table. Temp tables are
+// private to their session, so concurrent requests / scrapes never collide.
+const actsSnapTable = "jf_acts_snap"
+
+// actsSnap is a TEMP table holding the acts rows (restricted to the columns
+// the consumers need) matching one filter, computed ONCE so that the several
+// aggregates of a request or of a metrics scrape read a thin table instead of
+// each rebuilding the wide acts CTE (a seq scan of jf_playback_activity with
+// five catalog joins, spilled to disk when the CTE is referenced twice).
+// Every query on it must run on the connection that created it.
+type actsSnap struct {
+	table string
+	cover TimeRange // the started_at range the snapshot holds
+}
+
+// covers reports whether every row of range tr is in the snapshot.
+func (s *actsSnap) covers(tr TimeRange) bool {
+	if s.cover.AllTime {
+		return true
+	}
+	return !tr.AllTime && !tr.From.Before(s.cover.From) && !tr.To.After(s.cover.To)
+}
+
+// snapWorkMem is the work_mem of the statements that read a snapshot. The
+// aggregates over 10^5..10^6 rows (COUNT DISTINCT, the per-user/item/day
+// completion units, the concurrency sweep) otherwise spill their sorts and
+// hash tables to disk with the 4 MB default. It is applied per request (SET
+// LOCAL) or per scrape (session SET, reset afterwards): a bounded, temporary
+// increase.
+const snapWorkMem = "32MB"
+
+// snapStatsTarget is the default_statistics_target used to ANALYZE a snapshot:
+// 10 samples 3 000 rows (~35 ms) instead of 30 000 (~400 ms) and is enough to
+// get hash aggregates instead of sorts (without any statistics the planner
+// sorts, twice as slow).
+const snapStatsTarget = "10"
+
+// snapSettings are the planner settings of the statements that build and read
+// a snapshot. Besides work_mem and the ANALYZE target, the parallel costs are
+// zeroed so that the build (a scan of every playback row joined to the
+// catalog) runs on the parallel workers the server is configured with: it
+// takes ~0.25 s instead of ~0.8 s (a temp table itself can only be read by one
+// process). Without free workers PostgreSQL simply runs it serially.
+var snapSettings = [][2]string{
+	{"work_mem", snapWorkMem},
+	{"default_statistics_target", snapStatsTarget},
+	{"parallel_setup_cost", "0"},
+	{"parallel_tuple_cost", "0"},
+}
+
+// setSnapSettings applies snapSettings to tx: for the current transaction when
+// local, for the session otherwise (the caller then calls resetSnapSettings
+// before giving the connection back to the pool).
+func setSnapSettings(tx *gorm.DB, local bool) error {
+	var q []string
+	var args []interface{}
+	for _, s := range snapSettings {
+		q = append(q, `set_config(?, ?, ?)`)
+		args = append(args, s[0], s[1], local)
+	}
+	return tx.Exec(`SELECT `+strings.Join(q, ", "), args...).Error
+}
+
+func resetSnapSettings(tx *gorm.DB) {
+	for _, s := range snapSettings {
+		tx.Exec(`RESET ` + s[0])
+	}
+}
+
+// createActsSnap materialises the acts rows selected by f (built WITHOUT a
+// snapshot) with the given select list; join is appended to `FROM acts` (the
+// metrics join the playback row to precompute its quality columns). cover
+// must be the started_at range f selects. The acts definition stays in
+// actsSelect: the snapshot is a projection of it, so no rule (negative
+// durations, library resolution ...) is duplicated.
+func createActsSnap(tx *gorm.DB, f *actFilter, cols, join string, cover TimeRange, onCommitDrop bool) (*actsSnap, error) {
+	q, args := f.sql(`SELECT ` + cols + ` FROM acts` + join)
+	drop := ""
+	if onCommitDrop {
+		drop = " ON COMMIT DROP"
+	} else if err := tx.Exec(`DROP TABLE IF EXISTS ` + actsSnapTable).Error; err != nil {
+		return nil, err // a leftover of a previous scrape on this pooled connection
+	}
+	if err := tx.Exec(`CREATE TEMP TABLE `+actsSnapTable+drop+` AS `+q, args...).Error; err != nil {
+		return nil, err
+	}
+	// Temp tables are never auto-analysed, and without statistics the planner
+	// sorts instead of hashing (see snapStatsTarget).
+	if err := tx.Exec(`ANALYZE ` + actsSnapTable).Error; err != nil {
+		return nil, err
+	}
+	return &actsSnap{table: actsSnapTable, cover: cover}, nil
 }
 
 // Aggregate snippets over acts.

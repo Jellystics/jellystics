@@ -33,6 +33,10 @@ type V2Params struct {
 	Sort      string
 	Desc      bool
 	Q         string
+
+	// snap, when set, is the TEMP snapshot of acts of this request (see
+	// actsSnap); filter() attaches it to every filter whose range it covers.
+	snap *actsSnap
 }
 
 const (
@@ -226,10 +230,13 @@ func (p V2Params) Offset() int { return (p.Page - 1) * p.PageSize }
 func (p V2Params) filter(tr TimeRange) *actFilter {
 	f := acts().inRange(tr).forUser(p.UserID)
 	if p.MediaType != "" {
-		f.where(`a."MediaType" = ?`, p.MediaType)
+		f.whereS(`a."MediaType" = ?`, `media_type = ?`, p.MediaType)
 	}
 	if p.LibraryID != "" {
-		f.where(statsql.LibraryID+` = ?`, p.LibraryID)
+		f.whereS(statsql.LibraryID+` = ?`, `library_id = ?`, p.LibraryID)
+	}
+	if p.snap != nil && p.snap.covers(tr) {
+		f.snap = p.snap
 	}
 	return f
 }
@@ -241,14 +248,75 @@ func (p V2Params) filter(tr TimeRange) *actFilter {
 // V2Handler serves every /api/v2 statistics endpoint.
 type V2Handler struct {
 	db *gorm.DB
+
+	// noSnapshot disables the per-request acts snapshot (tests use it as the
+	// reference computation).
+	noSnapshot bool
 }
+
+// v2TxKey is the gin context key of the transaction (and pinned connection)
+// that owns the request's acts snapshot: raw() runs every query on it.
+const v2TxKey = "v2.snapshotTx"
 
 // NewV2Handler builds the /api/v2 statistics handler.
 func NewV2Handler(db *gorm.DB) *V2Handler { return &V2Handler{db: db} }
 
 // raw runs a parameterised query with the request context and scans into dest.
 func (h *V2Handler) raw(c *gin.Context, dest interface{}, q string, args ...interface{}) error {
-	return h.db.WithContext(c.Request.Context()).Raw(q, args...).Scan(dest).Error
+	db := h.db
+	if v, ok := c.Get(v2TxKey); ok && v != nil {
+		db = v.(*gorm.DB)
+	}
+	return db.WithContext(c.Request.Context()).Raw(q, args...).Scan(dest).Error
+}
+
+// withSnapshot materialises the acts rows of every range in ranges (with the
+// request's user / type / library filters) ONCE in a TEMP table, so the many
+// aggregates of one endpoint read that thin table instead of each rebuilding
+// the wide acts CTE. cols are the acts columns the endpoint's queries use.
+// Until the returned release is called, p.filter() reads the snapshot for the
+// ranges it covers and raw() runs on the transaction that owns it. When the
+// snapshot cannot be built the request silently keeps the direct queries.
+func (h *V2Handler) withSnapshot(c *gin.Context, p *V2Params, cols string, ranges ...TimeRange) (release func()) {
+	if h.noSnapshot || len(ranges) == 0 {
+		return func() {}
+	}
+	cover := ranges[0]
+	for _, r := range ranges[1:] {
+		switch {
+		case cover.AllTime || r.AllTime:
+			cover = TimeRange{AllTime: true}
+		default:
+			if r.From.Before(cover.From) {
+				cover.From = r.From
+			}
+			if r.To.After(cover.To) {
+				cover.To = r.To
+			}
+		}
+	}
+	tx := h.db.WithContext(c.Request.Context()).Begin()
+	if tx.Error != nil {
+		log.Printf("api v2 %s: snapshot: %v (falling back to the direct query)", c.FullPath(), tx.Error)
+		return func() {}
+	}
+	err := setSnapSettings(tx, true)
+	var snap *actsSnap
+	if err == nil {
+		snap, err = createActsSnap(tx, p.filter(cover), cols, "", cover, true)
+	}
+	if err != nil {
+		tx.Rollback()
+		log.Printf("api v2 %s: snapshot: %v (falling back to the direct query)", c.FullPath(), err)
+		return func() {}
+	}
+	p.snap = snap
+	c.Set(v2TxKey, tx)
+	return func() {
+		tx.Rollback() // read-only work: nothing to commit; drops the temp table
+		c.Set(v2TxKey, nil)
+		p.snap = nil
+	}
 }
 
 // params parses the common contract (long ranges clamped to the first

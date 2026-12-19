@@ -25,6 +25,14 @@ type MetricsCollector struct {
 	snapshotAt  time.Time
 	queryErrors map[string]int
 
+	// While a snapshot is being computed (gather, under mu): run is the pinned
+	// connection that owns the TEMP snapshot of acts and snap describes it.
+	// noSnapshot (tests) keeps the direct per-query acts CTE as the reference.
+	run        *gorm.DB
+	snap       *actsSnap
+	dims       *actsSnap // rollup of snap for the breakdown queries
+	noSnapshot bool
+
 	cacheAge            *prometheus.Desc
 	collectSeconds      *prometheus.Desc
 	exporterQueryErrors *prometheus.Desc
@@ -181,7 +189,7 @@ func (c *MetricsCollector) SetCacheTTL(d time.Duration) { c.ttl = d }
 // It reports whether the query succeeded: callers must not export derived
 // values (zeros included) for a failed query.
 func (c *MetricsCollector) query(ctx context.Context, section string, dest any, q string, args ...any) bool {
-	if err := c.db.WithContext(ctx).Raw(q, args...).Scan(dest).Error; err != nil {
+	if err := c.conn(ctx).Raw(q, args...).Scan(dest).Error; err != nil {
 		log.Printf("metrics: %s: %v", section, err)
 		c.queryErrors[section]++
 		return false
@@ -193,7 +201,7 @@ func (c *MetricsCollector) query(ctx context.Context, section string, dest any, 
 // built on the same tables fail (and are counted) on their own queries, and
 // the labels then fall back to the rows actually exported.
 func (c *MetricsCollector) rosterQuery(ctx context.Context, dest any, q string, args ...any) bool {
-	if err := c.db.WithContext(ctx).Raw(q, args...).Scan(dest).Error; err != nil {
+	if err := c.conn(ctx).Raw(q, args...).Scan(dest).Error; err != nil {
 		log.Printf("metrics: label roster: %v", err)
 		return false
 	}
@@ -224,7 +232,7 @@ func (c *MetricsCollector) gather() []prometheus.Metric {
 	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	c.collect(ctx, ch)
+	c.collectOnSnapshot(ctx, ch)
 	cancel()
 
 	for _, section := range c.querySections() {
@@ -233,6 +241,159 @@ func (c *MetricsCollector) gather() []prometheus.Metric {
 	ch <- prometheus.MustNewConstMetric(c.collectSeconds, prometheus.GaugeValue, time.Since(start).Seconds())
 	close(ch)
 	return <-done
+}
+
+// metricsSnapCols are the acts columns the exporter queries read.
+const metricsSnapCols = `id, user_id, user_name, item_id, media_type, display_type, group_id, group_name,
+	library_id, client, play_method, is_view, started_at, ended_at, local_ts, duration, pos_end, runtime_ticks,
+	paused_seconds, seek_count, plugin_open, plugin_closed, trusted_ptc`
+
+// conn is the database handle of the metrics queries: the pinned connection
+// holding the acts snapshot while one exists, the pool otherwise.
+func (c *MetricsCollector) conn(ctx context.Context) *gorm.DB {
+	if c.run != nil {
+		return c.run.WithContext(ctx)
+	}
+	return c.db.WithContext(ctx)
+}
+
+// acts starts an acts filter that reads the current snapshot when there is one.
+func (c *MetricsCollector) acts() *actFilter {
+	f := acts()
+	f.snap = c.snap
+	return f
+}
+
+// dimsTable is the TEMP rollup of the snapshot used by the breakdown queries.
+const dimsTable = "jf_acts_dims"
+
+// dimsSnapSQL rolls the snapshot up by every dimension the breakdown queries
+// group or filter on. Each row carries the count / sums of the acts rows it
+// stands for, so views, clicks, watch time, pauses, seeks and the last play of
+// any breakdown are exact SUMs / MAXs of it (see aViews and friends): the
+// breakdowns then scan ~10^4 rows instead of every playback.
+const dimsSnapSQL = `CREATE TEMP TABLE ` + dimsTable + ` AS
+	SELECT user_id, user_name, library_id, display_type, media_type, client, play_method, is_view, plugin_closed,
+	       COUNT(*) AS n, SUM(duration) AS watch_s, SUM(paused_seconds) AS paused_s, SUM(seek_count) AS seeks_s,
+	       MAX(ended_at) AS last_play_at
+	FROM ` + actsSnapTable + `
+	GROUP BY user_id, user_name, library_id, display_type, media_type, client, play_method, is_view, plugin_closed`
+
+// dimActs starts an acts filter for a breakdown: it reads the rollup when
+// there is one (the aggregates must then be written with aViews & co), else
+// the snapshot or the acts CTE.
+func (c *MetricsCollector) dimActs() *actFilter {
+	f := c.acts()
+	if c.dims != nil {
+		f.snap = c.dims
+	}
+	return f
+}
+
+// Aggregates of a breakdown, over acts rows or over the rollup (same value).
+func (c *MetricsCollector) aViews() string {
+	if c.dims != nil {
+		return `COALESCE(SUM(n) FILTER (WHERE is_view), 0)`
+	}
+	return `COUNT(*) FILTER (WHERE is_view)`
+}
+
+func (c *MetricsCollector) aClicks() string {
+	if c.dims != nil {
+		return `COALESCE(SUM(n), 0)`
+	}
+	return `COUNT(*)`
+}
+
+func (c *MetricsCollector) aWatch() string {
+	if c.dims != nil {
+		return `COALESCE(SUM(watch_s), 0)`
+	}
+	return `COALESCE(SUM(duration), 0)`
+}
+
+func (c *MetricsCollector) aPaused() string {
+	if c.dims != nil {
+		return `COALESCE(SUM(paused_s), 0)`
+	}
+	return `COALESCE(SUM(paused_seconds), 0)`
+}
+
+func (c *MetricsCollector) aSeeks() string {
+	if c.dims != nil {
+		return `COALESCE(SUM(seeks_s) FILTER (WHERE plugin_closed), 0)`
+	}
+	return `COALESCE(SUM(seek_count) FILTER (WHERE plugin_closed), 0)`
+}
+
+func (c *MetricsCollector) aLastPlay() string {
+	if c.dims != nil {
+		return `MAX(last_play_at)`
+	}
+	return `MAX(ended_at)`
+}
+
+// collectOnSnapshot runs collect with the acts rows materialised ONCE in a TEMP
+// table on a pinned connection: the ~30 aggregates then read that thin table
+// instead of each rebuilding the wide acts CTE (a scan of every playback row
+// with five catalog joins, spilled to disk when referenced twice). If the
+// snapshot cannot be built the queries keep reading the CTE, so a scrape never
+// fails because of it.
+func (c *MetricsCollector) collectOnSnapshot(ctx context.Context, ch chan<- prometheus.Metric) {
+	c.run, c.snap, c.dims = nil, nil, nil
+	if c.noSnapshot {
+		c.collect(ctx, ch)
+		return
+	}
+	ran := false
+	err := c.db.WithContext(ctx).Connection(func(tx *gorm.DB) error {
+		ran = true
+		c.run = tx
+		defer func() {
+			// A fresh context: ctx may be about to expire. A failed drop only
+			// leaves the table on an idle connection; the next snapshot
+			// replaces it (DROP TABLE IF EXISTS). The connection goes back to
+			// the pool with its default work_mem.
+			dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if c.snap != nil {
+				tx.WithContext(dctx).Exec(`DROP TABLE IF EXISTS ` + dimsTable)
+				tx.WithContext(dctx).Exec(`DROP TABLE IF EXISTS ` + actsSnapTable)
+			}
+			resetSnapSettings(tx.WithContext(dctx))
+			cancel()
+			c.run, c.snap, c.dims = nil, nil, nil
+		}()
+		err := setSnapSettings(tx.WithContext(ctx), false)
+		var snap *actsSnap
+		if err == nil {
+			snap, err = createActsSnap(tx.WithContext(ctx), acts(), metricsSnapCols+`, `+qualitySnapCols(),
+				` JOIN jf_playback_activity q ON q."Id" = acts.id`, TimeRange{AllTime: true}, false)
+		}
+		if err != nil {
+			log.Printf("metrics: snapshot: %v (falling back to per-query computation)", err)
+		} else {
+			c.snap = snap
+			// The rollup is an optimisation of an optimisation: without it the
+			// breakdowns read the snapshot rows.
+			rc := tx.WithContext(ctx)
+			if err := rc.Exec(`DROP TABLE IF EXISTS ` + dimsTable).Error; err == nil {
+				if err = rc.Exec(dimsSnapSQL).Error; err == nil {
+					err = rc.Exec(`ANALYZE ` + dimsTable).Error
+				}
+				if err != nil {
+					log.Printf("metrics: breakdown rollup: %v (reading the snapshot rows)", err)
+				} else {
+					c.dims = &actsSnap{table: dimsTable, cover: TimeRange{AllTime: true}}
+				}
+			}
+		}
+		c.collect(ctx, ch)
+		return nil
+	})
+	if err != nil && !ran {
+		log.Printf("metrics: no dedicated connection: %v", err)
+		c.collect(ctx, ch)
+	}
 }
 
 func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Metric) {
@@ -277,8 +438,8 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		TotalPlays int
 	}
 	var libRows []libRow
-	q, args := acts().sql(`
-		SELECT l."Id" AS id, COALESCE(l."Name", 'Unknown') AS name, ` + aggPlays + ` AS total_plays
+	q, args := c.dimActs().sql(`
+		SELECT l."Id" AS id, COALESCE(l."Name", 'Unknown') AS name, ` + c.aViews() + `::int AS total_plays
 		FROM acts JOIN jf_libraries l ON l."Id" = acts.library_id AND l.archived = false
 		GROUP BY l."Id", l."Name"
 		ORDER BY total_plays DESC, l."Id"
@@ -303,7 +464,7 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		Count     int
 	}
 	var typeRows []typeRow
-	q, args = acts().sql(`SELECT media_type, ` + aggPlays + ` AS count FROM acts GROUP BY media_type`)
+	q, args = c.dimActs().sql(`SELECT media_type, ` + c.aViews() + `::int AS count FROM acts GROUP BY media_type`)
 	typeOK := c.query(ctx, "media_type", &typeRows, q, args...)
 	totals := map[string]int{"Audio": 0, "Movie": 0, "Series": 0}
 	for _, r := range typeRows {
@@ -329,8 +490,8 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		Count  int
 	}
 	var clientRows []clientRow
-	q, args = acts().where(`a."Client" IS NOT NULL AND a."Client" <> ''`).sql(`
-		SELECT client, ` + aggPlays + ` AS count FROM acts
+	q, args = c.dimActs().whereS(`a."Client" IS NOT NULL AND a."Client" <> ''`, `client IS NOT NULL AND client <> ''`).sql(`
+		SELECT client, ` + c.aViews() + `::int AS count FROM acts
 		GROUP BY client ORDER BY count DESC, client LIMIT 50`)
 	c.query(ctx, "client", &clientRows, q, args...)
 	for _, r := range clientRows {
@@ -343,7 +504,7 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		Count  int
 	}
 	var methodRows []methodRow
-	q, args = acts().sql(`SELECT play_method AS method, ` + aggPlays + ` AS count FROM acts GROUP BY play_method`)
+	q, args = c.dimActs().sql(`SELECT play_method AS method, ` + c.aViews() + `::int AS count FROM acts GROUP BY play_method`)
 	c.query(ctx, "play_method", &methodRows, q, args...)
 	for _, r := range methodRows {
 		ch <- prometheus.MustNewConstMetric(c.playsByPlaybackMethod, prometheus.CounterValue, float64(r.Count), r.Method)
@@ -356,7 +517,7 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		Plays int
 	}
 	var heatRows []heatRow
-	q, args = acts().sql(`
+	q, args = c.acts().sql(`
 		SELECT EXTRACT(DOW FROM local_ts)::int AS day, EXTRACT(HOUR FROM local_ts)::int AS hour,
 		       ` + aggPlays + ` AS plays
 		FROM acts GROUP BY 1, 2`)
@@ -382,7 +543,7 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		Plays int
 	}
 	var itemRows []itemRow
-	q, args = acts().where(`a."IsView"`).sql(`
+	q, args = c.acts().whereS(`a."IsView"`, `is_view`).sql(`
 		SELECT COALESCE(group_name, 'Unknown') AS name, display_type AS type, COUNT(*)::int AS plays
 		FROM acts
 		GROUP BY 1, 2 ORDER BY plays DESC LIMIT 50`)
@@ -396,7 +557,7 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		Completed int
 		Abandoned int
 	}
-	q, args = acts().sql(completionCTE + `
+	q, args = c.acts().sql(completionCTE + `
 		SELECT COUNT(*) FILTER (WHERE ` + completedCond + `)::int AS completed,
 		       COUNT(*) FILTER (WHERE NOT (` + completedCond + `))::int AS abandoned
 		FROM completion`)
@@ -418,7 +579,7 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 		Unwatched int
 	}
 	var invRows []invRow
-	q, args = acts().where(`a."IsView"`).sql(`,
+	q, args = c.acts().whereS(`a."IsView"`, `is_view`).sql(`,
 		watched_items  AS (SELECT DISTINCT item_id  FROM acts WHERE item_id  IS NOT NULL),
 		watched_groups AS (SELECT DISTINCT group_id FROM acts WHERE group_id IS NOT NULL)
 		SELECT 'Movie' AS type, COUNT(*)::int AS total,
@@ -444,7 +605,7 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 
 	// ── Binge sessions (same definition as /stats/getBingeStats) ──────────────
 	var bingeCount int
-	q, args = acts().where(`a."MediaType" = 'Episode'`).sql(bingeCTE + `SELECT COUNT(*)::int FROM binge_sessions`)
+	q, args = c.acts().whereS(`a."MediaType" = 'Episode'`, `media_type = 'Episode'`).sql(bingeCTE + `SELECT COUNT(*)::int FROM binge_sessions`)
 	if c.query(ctx, "binge", &bingeCount, q, args...) {
 		ch <- prometheus.MustNewConstMetric(c.bingeSessions, prometheus.CounterValue, float64(bingeCount))
 	}
