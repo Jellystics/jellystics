@@ -672,3 +672,39 @@ func TestWrite_PluginEvents_NULAndDuplicates(t *testing.T) {
 		t.Fatalf("user data events: %v", err)
 	}
 }
+
+// A sync drops the one row Postgres refuses and keeps going; a restore (strict
+// writes) must instead fail on it and keep nothing from the same batch.
+func TestWrite_StrictWritesFailInsteadOfSkipping(t *testing.T) {
+	db := setupTestDB(t)
+	repos := repository.New(db)
+	batch := []models.JFPlaybackActivity{play("good-1", 10), poisoned("bad"), play("good-2", 20)}
+
+	err := repos.Playback.Upsert(repository.StrictWrites(context.Background()), batch)
+	if err == nil {
+		t.Fatal("strict writes: a refused row must be an error, not skipped")
+	}
+	if n := count(t, db, `"Id" IN ('good-1','good-2','bad')`); n != 0 {
+		t.Errorf("strict writes left %d row(s) of the failed batch", n)
+	}
+
+	// The same batch outside strict mode keeps the tolerant behaviour.
+	if err := repos.Playback.Upsert(context.Background(), batch); err != nil {
+		t.Fatalf("lenient writes must isolate the row: %v", err)
+	}
+	if n := count(t, db, `"Id" IN ('good-1','good-2')`); n != 2 {
+		t.Errorf("lenient writes stored %d good rows, want 2", n)
+	}
+}
+
+// Strict mode only changes how a DATA error is reported: a cancelled context is
+// an error in both modes.
+func TestWrite_StrictWritesStillReportCancelledContext(t *testing.T) {
+	db := setupTestDB(t)
+	repos := repository.New(db)
+	ctx, cancel := context.WithCancel(repository.StrictWrites(context.Background()))
+	cancel()
+	if err := repos.Playback.Upsert(ctx, []models.JFPlaybackActivity{play("x", 10)}); err == nil {
+		t.Fatal("a cancelled context must fail")
+	}
+}

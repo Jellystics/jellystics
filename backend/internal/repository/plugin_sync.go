@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/database/models"
+	"github.com/Jellystics/Jellystics/internal/textutil"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -55,6 +56,11 @@ func (r *playbackRepo) RestorePlays(ctx context.Context, rows []models.JFPlaybac
 		}
 		pos[a.Id] = len(uniq)
 		uniq = append(uniq, a)
+	}
+	// Same policy as every other write: a NUL byte or broken UTF-8 in a text
+	// column is cleaned, never a reason to reject the whole restore.
+	for i := range uniq {
+		textutil.Sanitize(&uniq[i])
 	}
 	const tmp = "tmp_restore_plays"
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

@@ -519,6 +519,9 @@ func parseBackup(data []byte) (*restorePlan, error) {
 // apply writes the whole plan in ONE transaction: on any error nothing is
 // kept. It returns the restored row count per table.
 func (p *restorePlan) apply(ctx context.Context, repos *repository.Container, logf func(string)) (map[string]int, error) {
+	// A restore is all or nothing: a row PostgreSQL refuses fails the whole
+	// transaction instead of being skipped like during a sync.
+	ctx = repository.StrictWrites(ctx)
 	restored := map[string]int{}
 	err := repos.Transaction(ctx, func(tx *repository.Container) error {
 		step := func(table string, n int, fn func() error) error {

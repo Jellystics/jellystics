@@ -14,6 +14,21 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+type strictWritesKey struct{}
+
+// StrictWrites returns a context under which writes report a data error
+// instead of skipping the offending row. A sync can afford to drop one bad row
+// and move on; a restore runs in one transaction and must fail as a whole so
+// that nothing is half applied.
+func StrictWrites(ctx context.Context) context.Context {
+	return context.WithValue(ctx, strictWritesKey{}, true)
+}
+
+func strictWrites(ctx context.Context) bool {
+	v, _ := ctx.Value(strictWritesKey{}).(bool)
+	return v
+}
+
 // writeBatchSize is the multi-row INSERT size.
 const writeBatchSize = 500
 
@@ -50,7 +65,7 @@ func writeRows[T any](ctx context.Context, db *gorm.DB, table string, rows []T, 
 		})
 	}
 	err = insert(rows)
-	if err == nil || !isDataError(err) {
+	if err == nil || !isDataError(err) || strictWrites(ctx) {
 		return 0, err
 	}
 	if len(rows) == 1 {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/Jellystics/Jellystics/internal/database/models"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 // dumpAll digests every table of the schema (except the restore's own
@@ -83,8 +84,8 @@ var poisonTables = []string{
 // poisonedFile is a backup whose every table holds valid rows overlapping the
 // existing data (renames, flag flips, new ids) plus one bad row in `bad`.
 // kind "type": a value of the wrong JSON type for its column (refused when the
-// file is read); kind "nul": a NUL byte in a text column (refused by
-// PostgreSQL only when the row is written).
+// file is read); kind "write": a row marked POISON-ROW that a trigger installed
+// by installPoisonGuard makes PostgreSQL refuse when the row is written.
 func poisonedFile(bad, kind string) string {
 	rows := map[string]string{
 		"jf_users":                          `{"Id":"u1","Name":"RENAMED"},{"Id":"zz","Name":"New user"}`,
@@ -97,17 +98,17 @@ func poisonedFile(bad, kind string) string {
 		"jf_playback_activity":              `{"Id":"play-001","PlaybackDuration":1},{"Id":"p-new","PlaybackDuration":5}`,
 	}
 	poison := map[string][2]string{
-		"jf_users":                          {`{"Id":"bad","IsAdministrator":"maybe"}`, `{"Id":"bad","Name":"a\u0000b"}`},
-		"jf_libraries":                      {`{"Id":"bad","IsFolder":"maybe"}`, `{"Id":"bad","Name":"a\u0000b"}`},
-		"jf_library_items":                  {`{"Id":"bad","RunTimeTicks":"abc"}`, `{"Id":"bad","Name":"a\u0000b"}`},
-		"jf_library_seasons":                {`{"Id":"bad","IndexNumber":"abc"}`, `{"Id":"bad","Name":"a\u0000b"}`},
-		"jf_library_episodes":               {`{"Id":"bad","IndexNumber":"abc"}`, `{"Id":"bad","Name":"a\u0000b"}`},
-		"jf_item_info":                      {`{"Id":"bad","Size":"abc"}`, `{"Id":"bad","Name":"a\u0000b"}`},
-		"jf_playback_reporting_plugin_data": {`{"RowId":"bad","PlayDuration":"abc"}`, `{"RowId":"bad","ItemName":"a\u0000b"}`},
-		"jf_playback_activity":              {`{"Id":"bad","PlaybackDuration":"not-a-number"}`, `{"Id":"bad","NowPlayingItemName":"a\u0000b"}`},
+		"jf_users":                          {`{"Id":"bad","IsAdministrator":"maybe"}`, `{"Id":"bad","Name":"POISON-ROW"}`},
+		"jf_libraries":                      {`{"Id":"bad","IsFolder":"maybe"}`, `{"Id":"bad","Name":"POISON-ROW"}`},
+		"jf_library_items":                  {`{"Id":"bad","RunTimeTicks":"abc"}`, `{"Id":"bad","Name":"POISON-ROW"}`},
+		"jf_library_seasons":                {`{"Id":"bad","IndexNumber":"abc"}`, `{"Id":"bad","Name":"POISON-ROW"}`},
+		"jf_library_episodes":               {`{"Id":"bad","IndexNumber":"abc"}`, `{"Id":"bad","Name":"POISON-ROW"}`},
+		"jf_item_info":                      {`{"Id":"bad","Size":"abc"}`, `{"Id":"bad","Name":"POISON-ROW"}`},
+		"jf_playback_reporting_plugin_data": {`{"RowId":"bad","PlayDuration":"abc"}`, `{"RowId":"bad","ItemName":"POISON-ROW"}`},
+		"jf_playback_activity":              {`{"Id":"bad","PlaybackDuration":"not-a-number"}`, `{"Id":"bad","NowPlayingItemName":"POISON-ROW"}`},
 	}
 	idx := 0
-	if kind == "nul" {
+	if kind == "write" {
 		idx = 1
 	}
 	var parts []string
@@ -127,13 +128,14 @@ func poisonedFile(bad, kind string) string {
 // included).
 func TestRealistic_Backup_FailureInEachTableRollsEverythingBack(t *testing.T) {
 	e := rbNewEnv(t)
+	installPoisonGuard(t, e.db)
 	seedRich(t, e.db)
 	e.db.Create(&models.JFItemInfo{Id: "m1", Name: str("Chihiro"), Size: i64(5)})
 	e.db.Create(&models.JFPluginData{RowId: "r0", ItemName: str("old"), Source: "plugin"})
 	_ = e.repo.Playback.BackfillTracking(context.Background())
 	before := e.dumpAll()
 
-	for _, kind := range []string{"type", "nul"} {
+	for _, kind := range []string{"type", "write"} {
 		for _, tb := range poisonTables {
 			t.Run(kind+"/"+tb, func(t *testing.T) {
 				name := kind + "-" + tb + ".json"
@@ -166,7 +168,8 @@ func TestRealistic_Backup_FailureInEachTableRollsEverythingBack(t *testing.T) {
 // Every failed restore closes its log entry as failed (never left "running").
 func TestRealistic_Backup_FailedRestoreIsLogged(t *testing.T) {
 	e := rbNewEnv(t)
-	e.writeFile("bad.json", poisonedFile("jf_playback_activity", "nul"))
+	installPoisonGuard(t, e.db)
+	e.writeFile("bad.json", poisonedFile("jf_playback_activity", "write"))
 	for i := 0; i < 3; i++ {
 		e.restore("bad.json")
 	}
@@ -712,4 +715,64 @@ func (e *rbEnv) serve(name string) int {
 	w := httptest.NewRecorder()
 	e.r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/backup/restore/"+url.PathEscape(name), nil))
 	return w.Code
+}
+
+// installPoisonGuard makes PostgreSQL refuse, at write time, any row of the
+// restored tables that contains POISON-ROW: a data error that only shows up
+// once the row is written, after the file was read and validated.
+func installPoisonGuard(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	stmts := []string{`
+		CREATE OR REPLACE FUNCTION test_poison_guard() RETURNS trigger AS $$
+		BEGIN
+			IF to_jsonb(NEW)::text LIKE '%POISON-ROW%' THEN
+				RAISE EXCEPTION 'poison row refused' USING ERRCODE = '23514';
+			END IF;
+			RETURN NEW;
+		END $$ LANGUAGE plpgsql`}
+	for _, tb := range poisonTables {
+		stmts = append(stmts, `CREATE TRIGGER poison_guard BEFORE INSERT OR UPDATE ON `+tb+
+			` FOR EACH ROW EXECUTE FUNCTION test_poison_guard()`)
+	}
+	for _, s := range stmts {
+		if err := db.Exec(s).Error; err != nil {
+			t.Fatalf("poison guard: %v", err)
+		}
+	}
+}
+
+// A NUL byte in a restored text value is cleaned like on every other write
+// path (sync, tracker, import): it must neither fail the restore nor be stored.
+func TestRealistic_Backup_NulBytesAreCleanedNotFatal(t *testing.T) {
+	e := rbNewEnv(t)
+	body := `{"source":"Jellystics","version":2,"data":[
+		{"jf_users":[{"Id":"nul-u","Name":"a\u0000b"}]},
+		{"jf_libraries":[{"Id":"nul-lib","Name":"a\u0000b"}]},
+		{"jf_library_items":[{"Id":"nul-it","Name":"a\u0000b"}]},
+		{"jf_library_seasons":[{"Id":"nul-se","Name":"a\u0000b"}]},
+		{"jf_library_episodes":[{"Id":"nul-ep","Name":"a\u0000b"}]},
+		{"jf_item_info":[{"Id":"nul-ii","Name":"a\u0000b"}]},
+		{"jf_playback_reporting_plugin_data":[{"RowId":"nul-pd","ItemName":"a\u0000b"}]},
+		{"jf_playback_activity":[{"Id":"nul-play","NowPlayingItemName":"a\u0000b","PlaybackDuration":60}]}
+	]}`
+	e.writeFile("nul.json", body)
+	if code, out := e.restore("nul.json"); code != http.StatusOK {
+		t.Fatalf("a NUL byte must be cleaned, not fatal: %d %s", code, out)
+	}
+	for _, c := range []struct{ table, col, id, key string }{
+		{"jf_users", "Name", "nul-u", "Id"},
+		{"jf_libraries", "Name", "nul-lib", "Id"},
+		{"jf_library_items", "Name", "nul-it", "Id"},
+		{"jf_library_seasons", "Name", "nul-se", "Id"},
+		{"jf_library_episodes", "Name", "nul-ep", "Id"},
+		{"jf_item_info", "Name", "nul-ii", "Id"},
+		{"jf_playback_reporting_plugin_data", "ItemName", "nul-pd", "rowid"},
+		{"jf_playback_activity", "NowPlayingItemName", "nul-play", "Id"},
+	} {
+		var got string
+		e.db.Raw(`SELECT "`+c.col+`" FROM `+c.table+` WHERE "`+c.key+`" = ?`, c.id).Scan(&got)
+		if got != "ab" {
+			t.Errorf("%s.%s = %q, want the NUL byte removed (\"ab\")", c.table, c.col, got)
+		}
+	}
 }
