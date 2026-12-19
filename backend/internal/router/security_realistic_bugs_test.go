@@ -7,7 +7,6 @@ import (
 )
 
 func TestRealistic_Security_WebhookUpdateWithPartialBodyIsAClientError(t *testing.T) {
-	t.Skip("BUG-8: PUT /webhooks/:id with an empty/partial JSON body (e.g. {} or null) answers 500 and returns the raw PostgreSQL error (column and constraint names) instead of a 400; DELETE /webhooks/<huge number> is a 500 as well")
 	e := newRSEnv(t)
 	tok := e.login(t, "alice")
 	_, id := e.createWebhook(t, tok, "http://example.invalid/h")

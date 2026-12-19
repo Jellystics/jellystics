@@ -939,7 +939,6 @@ func TestRealistic_Security_WebhookTestFiresWithoutLeakingSession(t *testing.T) 
 }
 
 func TestRealistic_Security_WebhookTestReportsRemoteFailure(t *testing.T) {
-	t.Skip("BUG-5: POST /webhooks/:id/test answers 200 \"Webhook executed successfully\" even when the target replies 404/500 (e.g. a deleted Discord webhook), because the response status is ignored")
 	e := newRSEnv(t)
 	tok := e.login(t, "alice")
 	for _, status := range []int{404, 401, 500} {
@@ -954,7 +953,6 @@ func TestRealistic_Security_WebhookTestReportsRemoteFailure(t *testing.T) {
 }
 
 func TestRealistic_Security_WebhookURLSchemeMustBeHTTP(t *testing.T) {
-	t.Skip("BUG-6: POST /webhooks/ accepts and stores any URL (file://, gopher://, javascript:, empty, garbage) without validation")
 	e := newRSEnv(t)
 	tok := e.login(t, "alice")
 	for _, u := range []string{"file:///etc/passwd", "gopher://127.0.0.1:6379/_PING", "ftp://x/", "javascript:alert(1)", "", "not a url", "//evil.example"} {
@@ -965,7 +963,6 @@ func TestRealistic_Security_WebhookURLSchemeMustBeHTTP(t *testing.T) {
 }
 
 func TestRealistic_Security_WebhookCannotTargetCloudMetadata(t *testing.T) {
-	t.Skip("BUG-7: webhook URLs may point at link-local cloud metadata (169.254.169.254) and the Test endpoint fires them: SSRF from the server network position")
 	e := newRSEnv(t)
 	tok := e.login(t, "alice")
 	for _, u := range []string{"http://169.254.169.254/latest/meta-data/", "http://[fd00:ec2::254]/latest/meta-data/", "http://metadata.google.internal/"} {
