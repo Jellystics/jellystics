@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -30,7 +31,7 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	// Client IPs (login throttling) come from the TCP peer unless the peer is
 	// a declared reverse proxy: an arbitrary X-Forwarded-For is never trusted.
 	// JELLYSTICS_TRUSTED_PROXIES is a comma-separated list of IPs/CIDRs.
-	_ = r.SetTrustedProxies(trustedProxies(os.Getenv("JELLYSTICS_TRUSTED_PROXIES")))
+	applyTrustedProxies(r, os.Getenv("JELLYSTICS_TRUSTED_PROXIES"))
 
 	// Security headers first (covers errors, 404, CORS preflight, proxy and
 	// the embedded frontend), then reject NUL / invalid UTF-8 before handlers.
@@ -294,4 +295,14 @@ func RegisterMe(r gin.IRouter, repos *repository.Container, db *gorm.DB) {
 	me := r.Group("/api/me")
 	me.GET("/health", middleware.PluginMe(secret, userExists, false), meH.Health)
 	meH.Register(me.Group("", middleware.PluginMe(secret, userExists, true)))
+}
+
+// applyTrustedProxies declares the reverse proxies whose X-Forwarded-For is
+// believed. A value gin cannot parse leaves NO proxy trusted (the safe side),
+// and is logged so the admin notices the typo.
+func applyTrustedProxies(r *gin.Engine, v string) {
+	if err := r.SetTrustedProxies(trustedProxies(v)); err != nil {
+		log.Printf("[router] JELLYSTICS_TRUSTED_PROXIES=%q is invalid, no proxy is trusted: %v", v, err)
+		_ = r.SetTrustedProxies([]string{})
+	}
 }
