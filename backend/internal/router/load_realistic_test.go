@@ -7,7 +7,8 @@ package router
 //	JELLYSTICS_LOAD_TESTS=1 go test ./internal/router/ -run Realistic_Load -count=1 -v
 //
 // Budgets (and why):
-//   - GET /metrics on a cold cache: 5 s. Prometheus' default scrape_timeout is
+//   - GET /metrics on a cold cache: 4 s (5.8 s before the acts snapshot).
+//     Prometheus' default scrape_timeout is
 //     10 s; the exporter has to stay well inside it on a big install (the
 //     snapshot is cached 30 s, so only one scrape in N pays for it).
 //   - warm /metrics: 250 ms (it only serialises a cached snapshot).
@@ -162,7 +163,7 @@ func TestRealistic_Load(t *testing.T) {
 	env := newExporterEnv(t, db, 30*time.Second)
 
 	t.Run("MetricsColdCache", func(t *testing.T) {
-		const budget = 5 * time.Second
+		const budget = 4 * time.Second
 		env.rec.Reset()
 		t0 := time.Now()
 		code, body, _ := env.scrape()
@@ -201,7 +202,7 @@ func TestRealistic_Load(t *testing.T) {
 			t.Logf("warm /metrics: %v", warm.Round(time.Microsecond))
 		}
 		if cold > budget {
-			t.Skipf("BUG-7: cold /metrics took %v on 300k rows (budget %v): 31 sequential statements each rebuild the whole wide acts CTE (see EXPLAIN above)", cold.Round(time.Millisecond), budget)
+			t.Errorf("cold /metrics took %v on 300k rows, budget %v (see the EXPLAIN above)", cold.Round(time.Millisecond), budget)
 		}
 	})
 
@@ -277,17 +278,9 @@ func TestRealistic_Load(t *testing.T) {
 		{"recap year", "/api/v2/recap/LU7/" + time.Now().UTC().AddDate(0, 0, -400).Format("2006"), 5 * time.Second},
 	}
 	var over []string
-	// Budgets known to be exceeded (see the EXPLAIN output of the unskipped run).
-	knownBugs := map[string]string{
-		"overview 3y":         "BUG-6: /api/v2/overview over 3 years / 300k rows takes ~4.9 s (budget 3 s): the wide acts CTE is materialised and spilled to disk for each of 9 aggregations",
-		"overview 3y compare": "BUG-6: /api/v2/overview?compare=1 over 3 years takes ~4.7 s (budget 4 s): same cause",
-	}
 	for _, c := range cases {
 		c := c
 		t.Run("API/"+strings.NewReplacer(" ", "_", "/", "-").Replace(c.name), func(t *testing.T) {
-			if bug := knownBugs[c.name]; bug != "" {
-				t.Skip(bug)
-			}
 			env.rec.Reset()
 			t0 := time.Now()
 			w := env.v2Raw(c.path)
