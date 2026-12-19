@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -21,7 +23,7 @@ type ProxyApiHandler struct {
 func NewProxyApiHandler(repos *repository.Container) *ProxyApiHandler {
 	return &ProxyApiHandler{
 		repos:      repos,
-		httpClient: &http.Client{Timeout: 15 * time.Second},
+		httpClient: &http.Client{Timeout: 15 * time.Second, CheckRedirect: sameOriginRedirects},
 	}
 }
 
@@ -103,14 +105,82 @@ func (h *ProxyApiHandler) Proxy(authMW gin.HandlerFunc) gin.HandlerFunc {
 		}
 		defer resp.Body.Close()
 
+		// The body is served from the Jellystics origin: whatever happens,
+		// it must never be interpretable as a document.
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+
+		// Redirects are never relayed (CheckRedirect already refused the ones
+		// leaving the origin; a final 3xx is a misconfiguration).
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
+			c.Status(http.StatusBadGateway)
+			return
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			// Errors and 304: status only, no upstream body or headers.
+			if resp.StatusCode == http.StatusNotModified {
+				for _, k := range []string{"Cache-Control", "ETag", "Last-Modified", "Expires"} {
+					if v := resp.Header.Get(k); v != "" {
+						c.Header(k, v)
+					}
+				}
+			}
+			c.Status(resp.StatusCode)
+			return
+		}
+
+		mt, _, merr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if merr != nil || !proxyImageTypes[strings.ToLower(mt)] {
+			c.Status(http.StatusUnsupportedMediaType)
+			return
+		}
+		if resp.ContentLength > proxyMaxImageBytes {
+			c.Status(http.StatusBadGateway)
+			return
+		}
+		// Buffer (bounded) so an oversized or fake body can still be
+		// answered with a clean error status.
+		body, err := io.ReadAll(io.LimitReader(resp.Body, proxyMaxImageBytes+1))
+		if err != nil || int64(len(body)) > proxyMaxImageBytes {
+			c.Status(http.StatusBadGateway)
+			return
+		}
+		if sniffed := http.DetectContentType(body); strings.Contains(sniffed, "html") || strings.Contains(sniffed, "xml") {
+			c.Status(http.StatusUnsupportedMediaType)
+			return
+		}
+
 		for _, k := range proxyRespHeaders {
+			if k == "Content-Type" || k == "Content-Length" {
+				continue
+			}
 			if v := resp.Header.Get(k); v != "" {
 				c.Header(k, v)
 			}
 		}
-		c.Status(resp.StatusCode)
-		_, _ = io.Copy(c.Writer, resp.Body)
+		c.Data(resp.StatusCode, strings.ToLower(mt), body)
 	}
+}
+
+// proxyMaxImageBytes caps an image relayed by the proxy.
+const proxyMaxImageBytes = 16 << 20
+
+var proxyImageTypes = map[string]bool{
+	"image/png": true, "image/jpeg": true, "image/webp": true, "image/gif": true, "image/avif": true,
+}
+
+// sameOriginRedirects follows at most 3 redirects, and only to the exact
+// scheme+host+port the request started on: the Authorization header carries
+// the Jellyfin admin key, which Go only strips when the hostname changes.
+func sameOriginRedirects(req *http.Request, via []*http.Request) error {
+	if len(via) >= 3 {
+		return http.ErrUseLastResponse
+	}
+	first := via[0].URL
+	if req.URL.Scheme != first.Scheme || req.URL.Host != first.Host {
+		return errors.New("proxy: refusing cross-origin redirect")
+	}
+	return nil
 }
 
 // GET /proxy/getSessions — returns live Jellyfin sessions.

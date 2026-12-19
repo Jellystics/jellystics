@@ -1,0 +1,29 @@
+{
+  "data": [
+    {
+      "jf_libraries": []
+    },
+    {
+      "jf_library_items": []
+    },
+    {
+      "jf_library_seasons": []
+    },
+    {
+      "jf_library_episodes": []
+    },
+    {
+      "jf_users": []
+    },
+    {
+      "jf_playback_activity": []
+    },
+    {
+      "jf_playback_reporting_plugin_data": []
+    },
+    {
+      "jf_item_info": []
+    }
+  ],
+  "source": "Jellystics"
+}

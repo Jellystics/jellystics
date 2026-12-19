@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,10 +20,13 @@ type FrontendAuthHandler struct {
 	repos *repository.Container
 	cfg   *config.Config
 	auth  *auth.Service
+	// limiter throttles failed logins per IP and per username.
+	limiter *middleware.LoginLimiter
 }
 
 func NewFrontendAuthHandler(repos *repository.Container, cfg *config.Config, authSvc *auth.Service) *FrontendAuthHandler {
-	return &FrontendAuthHandler{repos: repos, cfg: cfg, auth: authSvc}
+	return &FrontendAuthHandler{repos: repos, cfg: cfg, auth: authSvc,
+		limiter: middleware.NewLoginLimiter(middleware.LoginLimiterConfig{})}
 }
 
 // GET /auth/isConfigured
@@ -127,7 +131,24 @@ func (h *FrontendAuthHandler) JellyfinLogin(c *gin.Context) {
 		return
 	}
 
+	ip := c.ClientIP()
+	// Acquire records the attempt as a failure up front so that parallel
+	// requests cannot all slip under the threshold during the upstream call.
+	if wait := h.limiter.Acquire(ip, body.Username); wait > 0 {
+		c.Header("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many failed login attempts, try again later"})
+		return
+	}
+
 	token, err := h.auth.Login(c.Request.Context(), body.Username, body.Password, body.DeviceId, body.DeviceName)
+	switch {
+	case err == nil, errors.Is(err, auth.ErrNotAdmin): // password was right
+		h.limiter.Success(ip, body.Username)
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		// stays counted as a failure
+	default: // Jellyfin down / not configured: not a guess
+		h.limiter.Release(ip, body.Username)
+	}
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})

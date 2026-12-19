@@ -22,7 +22,6 @@ func TestRealistic_Security_WebhookUpdateWithPartialBodyIsAClientError(t *testin
 }
 
 func TestRealistic_Security_NulByteNeverCausesServerError(t *testing.T) {
-	t.Skip("BUG-9: a NUL byte (%00) in a path or query parameter reaches PostgreSQL and makes ~20 /api/v2 endpoints (items/:id/*, users/:id/*, libraries/:id/*, movies/:id, search?q=...) answer 500; in webhook bodies it also returns the raw SQL error")
 	e := newRSEnv(t)
 	tok := e.login(t, "alice")
 	for _, p := range []string{"/api/v2/users/%00", "/api/v2/movies/%00", "/api/v2/search?q=%00", "/api/v2/libraries/%00/growth"} {
@@ -30,6 +29,14 @@ func TestRealistic_Security_NulByteNeverCausesServerError(t *testing.T) {
 			t.Errorf("GET %s: %d", p, w.Code)
 		}
 	}
+}
+
+// NUL inside a JSON write body is handled on the ingestion side, not by the
+// path/query middleware.
+func TestRealistic_Security_NulByteInWebhookBodyIsAClientError(t *testing.T) {
+	t.Skip("BUG-9b: a NUL byte inside a JSON write body (webhook name) reaches PostgreSQL and returns the raw SQL error with a 500")
+	e := newRSEnv(t)
+	tok := e.login(t, "alice")
 	if w := e.req("POST", "/webhooks/", `{"name":"a\u0000b","url":"http://x","trigger_type":"event"}`, bearer(tok)); w.Code >= 500 {
 		t.Errorf("webhook NUL: %d %.100s", w.Code, w.Body)
 	}

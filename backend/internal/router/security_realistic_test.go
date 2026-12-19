@@ -501,7 +501,6 @@ func TestRealistic_Security_LoginAbuseNeverCrashesNorLeaks(t *testing.T) {
 
 // A password-guessing client should be throttled at some point.
 func TestRealistic_Security_LoginBruteForceIsThrottled(t *testing.T) {
-	t.Skip("BUG-1: POST /auth/jellyfin-login has no rate limit / lockout in Jellystics: 300 wrong passwords in a row from one IP are all processed (401 each, 300 upstream Jellyfin calls) and none is answered 429")
 	e := newRSEnv(t)
 	throttled := false
 	for i := 0; i < 300 && !throttled; i++ {
@@ -698,7 +697,6 @@ func TestRealistic_Security_CORSAndHeaders(t *testing.T) {
 }
 
 func TestRealistic_Security_NoSniffOnJSONAPI(t *testing.T) {
-	t.Skip("BUG-2: no X-Content-Type-Options: nosniff (nor any security header) is set on any response, API or image proxy")
 	e := newRSEnv(t)
 	tok := e.login(t, "alice")
 	for _, p := range []string{"/api/getconfig", "/auth/isConfigured"} {
@@ -836,7 +834,6 @@ func TestRealistic_Security_ImageProxyAnonymousJSONHelpersNeedSession(t *testing
 }
 
 func TestRealistic_Security_ImageProxyDoesNotLeakAdminKeyOnRedirect(t *testing.T) {
-	t.Skip("BUG-3: image proxy follows upstream redirects and re-sends the Jellyfin admin Authorization header to a different port of the same hostname (Go only strips it across hostnames); an unauthenticated visitor can trigger that request")
 	e := newRSEnv(t)
 	var leaked sync.Mutex
 	got := ""
@@ -859,7 +856,6 @@ func TestRealistic_Security_ImageProxyDoesNotLeakAdminKeyOnRedirect(t *testing.T
 }
 
 func TestRealistic_Security_ImageProxyNeverServesActiveContent(t *testing.T) {
-	t.Skip("BUG-4: image proxy relays any upstream Content-Type (text/html, image/svg+xml) without nosniff or a CSP, on the Jellystics origin where the session token lives in localStorage")
 	e := newRSEnv(t)
 	up := newRSUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
