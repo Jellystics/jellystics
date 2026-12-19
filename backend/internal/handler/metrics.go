@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/repository"
@@ -14,6 +15,18 @@ import (
 type MetricsCollector struct {
 	repos *repository.Container
 	db    *gorm.DB
+
+	// Snapshot cache: scrapes reuse a computed result for ttl.
+	mu          sync.Mutex
+	ttl         time.Duration
+	snapshot    []prometheus.Metric
+	snapshotAt  time.Time
+	queryErrors map[string]int
+
+	cacheAge            *prometheus.Desc
+	collectSeconds      *prometheus.Desc
+	exporterQueryErrors *prometheus.Desc
+	v2                  metricsV2
 
 	// ── Global ────────────────────────────────────────────────────────────────
 	totalPlays     *prometheus.Desc
@@ -62,6 +75,12 @@ func NewMetricsCollector(repos *repository.Container, db *gorm.DB) *MetricsColle
 	return &MetricsCollector{
 		repos: repos,
 		db:    db,
+		ttl:   defaultMetricsTTL,
+
+		cacheAge:            prometheus.NewDesc("jellystics_exporter_cache_age_seconds", "Age of the snapshot served by this scrape", nil, nil),
+		collectSeconds:      prometheus.NewDesc("jellystics_exporter_collect_seconds", "Duration of the last snapshot computation", nil, nil),
+		exporterQueryErrors: prometheus.NewDesc("jellystics_exporter_query_errors", "Failed metric queries in the last snapshot, per section", []string{"section"}, nil),
+		v2:                  newMetricsV2(),
 
 		totalPlays:     prometheus.NewDesc(ns+"_total_plays", "Total number of plays all time", nil, nil),
 		totalDuration:  prometheus.NewDesc(ns+"_total_duration_seconds", "Total watch time in seconds all time", nil, nil),
@@ -118,11 +137,67 @@ func (c *MetricsCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.unwatchedByType
 	ch <- c.bingeSessions
 	ch <- c.activeSessions
+	ch <- c.cacheAge
+	ch <- c.collectSeconds
+	ch <- c.exporterQueryErrors
+	c.v2.describe(ch)
 }
 
+// Collect serves the cached snapshot while it is fresh. Scrapes are serialized
+// so overlapping requests never run the heavy SQL twice.
 func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.snapshot == nil || time.Since(c.snapshotAt) >= c.ttl {
+		c.snapshot, c.snapshotAt = c.gather(), time.Now()
+	}
+	for _, m := range c.snapshot {
+		ch <- m
+	}
+	ch <- prometheus.MustNewConstMetric(c.cacheAge, prometheus.GaugeValue, time.Since(c.snapshotAt).Seconds())
+}
+
+// SetCacheTTL changes how long a computed snapshot is reused (0 disables the
+// cache). Call it before the collector is registered.
+func (c *MetricsCollector) SetCacheTTL(d time.Duration) { c.ttl = d }
+
+// query runs one metrics query. A failure is logged and counted per section
+// (jellystics_exporter_query_errors) instead of silently dropping the series.
+func (c *MetricsCollector) query(ctx context.Context, section string, dest any, q string, args ...any) {
+	if err := c.db.WithContext(ctx).Raw(q, args...).Scan(dest).Error; err != nil {
+		log.Printf("metrics: %s: %v", section, err)
+		c.queryErrors[section]++
+	}
+}
+
+// gather computes a full snapshot of every metric.
+func (c *MetricsCollector) gather() []prometheus.Metric {
+	start := time.Now()
+	c.queryErrors = map[string]int{}
+	ch := make(chan prometheus.Metric, 4096)
+	done := make(chan []prometheus.Metric)
+	go func() {
+		var out []prometheus.Metric
+		for m := range ch {
+			out = append(out, m)
+		}
+		done <- out
+	}()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	c.collect(ctx, ch)
+	cancel()
+
+	for _, section := range c.querySections() {
+		ch <- prometheus.MustNewConstMetric(c.exporterQueryErrors, prometheus.GaugeValue, float64(c.queryErrors[section]), section)
+	}
+	ch <- prometheus.MustNewConstMetric(c.collectSeconds, prometheus.GaugeValue, time.Since(start).Seconds())
+	close(ch)
+	return <-done
+}
+
+func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 
 	// ── Global stats ──────────────────────────────────────────────────────────
 	if gs, err := c.repos.Stats.GetGlobalStats(ctx); err == nil {
@@ -132,6 +207,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.totalLibraries, prometheus.GaugeValue, float64(gs.TotalLibraries))
 	} else {
 		log.Printf("metrics: GetGlobalStats: %v", err)
+		c.queryErrors["global"]++
 	}
 
 	// ── Per-user stats ────────────────────────────────────────────────────────
@@ -146,6 +222,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 	} else {
 		log.Printf("metrics: GetTopUsers: %v", err)
+		c.queryErrors["users"]++
 	}
 
 	// ── Per-library stats (views) ─────────────────────────────────────────────
@@ -160,7 +237,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 		GROUP BY l."Id", l."Name"
 		ORDER BY total_plays DESC
 		LIMIT 100`)
-	c.db.WithContext(ctx).Raw(q, args...).Scan(&libRows)
+	c.query(ctx, "library", &libRows, q, args...)
 	libLabels := labelDeduper{}
 	for _, l := range libRows {
 		ch <- prometheus.MustNewConstMetric(c.playsByLibrary, prometheus.CounterValue, float64(l.TotalPlays), libLabels.unique(l.Name))
@@ -173,7 +250,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	var typeRows []typeRow
 	q, args = acts().sql(`SELECT media_type, ` + aggPlays + ` AS count FROM acts GROUP BY media_type`)
-	c.db.WithContext(ctx).Raw(q, args...).Scan(&typeRows)
+	c.query(ctx, "media_type", &typeRows, q, args...)
 	totals := map[string]int{"Audio": 0, "Movie": 0, "Series": 0}
 	for _, r := range typeRows {
 		switch r.MediaType {
@@ -198,7 +275,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 	q, args = acts().where(`a."Client" IS NOT NULL AND a."Client" <> ''`).sql(`
 		SELECT client, ` + aggPlays + ` AS count FROM acts
 		GROUP BY client ORDER BY count DESC LIMIT 50`)
-	c.db.WithContext(ctx).Raw(q, args...).Scan(&clientRows)
+	c.query(ctx, "client", &clientRows, q, args...)
 	for _, r := range clientRows {
 		ch <- prometheus.MustNewConstMetric(c.playsByClient, prometheus.CounterValue, float64(r.Count), r.Client)
 	}
@@ -210,7 +287,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	var methodRows []methodRow
 	q, args = acts().sql(`SELECT play_method AS method, ` + aggPlays + ` AS count FROM acts GROUP BY play_method`)
-	c.db.WithContext(ctx).Raw(q, args...).Scan(&methodRows)
+	c.query(ctx, "play_method", &methodRows, q, args...)
 	for _, r := range methodRows {
 		ch <- prometheus.MustNewConstMetric(c.playsByPlaybackMethod, prometheus.CounterValue, float64(r.Count), r.Method)
 	}
@@ -226,7 +303,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 		SELECT EXTRACT(DOW FROM local_ts)::int AS day, EXTRACT(HOUR FROM local_ts)::int AS hour,
 		       ` + aggPlays + ` AS plays
 		FROM acts GROUP BY 1, 2`)
-	c.db.WithContext(ctx).Raw(q, args...).Scan(&heatRows)
+	c.query(ctx, "time_patterns", &heatRows, q, args...)
 	byHour := map[int]int{}
 	byDay := map[int]int{}
 	for _, r := range heatRows {
@@ -252,7 +329,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 		SELECT COALESCE(group_name, 'Unknown') AS name, display_type AS type, COUNT(*)::int AS plays
 		FROM acts
 		GROUP BY 1, 2 ORDER BY plays DESC LIMIT 50`)
-	c.db.WithContext(ctx).Raw(q, args...).Scan(&itemRows)
+	c.query(ctx, "top_items", &itemRows, q, args...)
 	for _, r := range itemRows {
 		ch <- prometheus.MustNewConstMetric(c.itemPlayCount, prometheus.GaugeValue, float64(r.Plays), r.Name, r.Type)
 	}
@@ -266,7 +343,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 		SELECT COUNT(*) FILTER (WHERE ` + completedCond + `)::int AS completed,
 		       COUNT(*) FILTER (WHERE NOT (` + completedCond + `))::int AS abandoned
 		FROM completion`)
-	c.db.WithContext(ctx).Raw(q, args...).Scan(&comp)
+	c.query(ctx, "completion", &comp, q, args...)
 	total := comp.Completed + comp.Abandoned
 	rate := 0.0
 	if total > 0 {
@@ -301,7 +378,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 		SELECT 'Audio', COUNT(*)::int,
 		       COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM watched_items w WHERE w.item_id = t."Id"))::int
 		FROM jf_music_tracks t WHERE t.archived = false`)
-	c.db.WithContext(ctx).Raw(q, args...).Scan(&invRows)
+	c.query(ctx, "inventory", &invRows, q, args...)
 	for _, r := range invRows {
 		ch <- prometheus.MustNewConstMetric(c.itemsByType, prometheus.GaugeValue, float64(r.Total), r.Type)
 		ch <- prometheus.MustNewConstMetric(c.unwatchedByType, prometheus.GaugeValue, float64(r.Unwatched), r.Type)
@@ -310,7 +387,7 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 	// ── Binge sessions (same definition as /stats/getBingeStats) ──────────────
 	var bingeCount int
 	q, args = acts().where(`a."MediaType" = 'Episode'`).sql(bingeCTE + `SELECT COUNT(*)::int FROM binge_sessions`)
-	c.db.WithContext(ctx).Raw(q, args...).Scan(&bingeCount)
+	c.query(ctx, "binge", &bingeCount, q, args...)
 	ch <- prometheus.MustNewConstMetric(c.bingeSessions, prometheus.CounterValue, float64(bingeCount))
 
 	// ── Active sessions ───────────────────────────────────────────────────────
@@ -318,7 +395,10 @@ func (c *MetricsCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.activeSessions, prometheus.GaugeValue, float64(len(sessions)))
 	} else {
 		log.Printf("metrics: Watchdog.List: %v", err)
+		c.queryErrors["live"]++
 	}
+
+	c.collectV2(ctx, ch)
 }
 
 // labelDeduper makes label values unique within one metric family (duplicate
