@@ -61,7 +61,7 @@ func TestBackupRestore_ErrorFinishesLogEntry(t *testing.T) {
 	}{
 		"bad envelope data": {`{"source":"Jellystics","data":"nope"}`, http.StatusBadRequest},
 		"bad format":        {`{"foo":1}`, http.StatusBadRequest},
-		"bad table rows":    {`{"source":"Jellystics","data":[{"jf_users":"nope"}]}`, http.StatusInternalServerError},
+		"bad table rows":    {`{"source":"Jellystics","data":[{"jf_users":"nope"}]}`, http.StatusBadRequest},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

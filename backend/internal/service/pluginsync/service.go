@@ -18,6 +18,7 @@ import (
 	"github.com/Jellystics/Jellystics/internal/database/models"
 	"github.com/Jellystics/Jellystics/internal/jellyfin"
 	"github.com/Jellystics/Jellystics/internal/repository"
+	"github.com/Jellystics/Jellystics/internal/textutil"
 )
 
 const (
@@ -356,6 +357,11 @@ func (s *Service) Run(ctx context.Context) (Result, error) {
 // mapPlays maps a page of plays, completing the source video stream from the
 // catalog when the plugin did not send it.
 func (s *Service) mapPlays(ctx context.Context, plays []jellyfin.JellysticsPlay) ([]models.JFPlaybackActivity, error) {
+	// NUL bytes / broken UTF-8 would make Postgres reject the lookup below
+	// and the whole page: clean at the door.
+	for i := range plays {
+		textutil.Sanitize(&plays[i])
+	}
 	var need []string
 	for _, p := range plays {
 		if p.SourceWidth == nil || p.VideoRangeType == nil {

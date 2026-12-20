@@ -198,7 +198,7 @@ func (s *Service) Authenticate(ctx context.Context, tokenStr string) (*Claims, e
 
 	if s.now().Sub(sess.LastValidatedAt) < revalidateEvery {
 		if s.now().Sub(sess.LastSeenAt) > time.Minute {
-			_ = s.repos.AuthSession.Touch(ctx, sess.Id, false)
+			_ = s.repos.AuthSession.Touch(ctx, sess.Id, false, s.now())
 		}
 		return claims, nil
 	}
@@ -206,7 +206,19 @@ func (s *Service) Authenticate(ctx context.Context, tokenStr string) (*Claims, e
 	// Shared by every waiting request: one of them going away must not cancel
 	// the check for the others.
 	shared := context.WithoutCancel(ctx)
-	v, err, _ := s.revalidate.Do(sess.Id, func() (any, error) { return s.revalidateSession(shared, sess) })
+	v, err, _ := s.revalidate.Do(sess.Id, func() (any, error) {
+		// singleflight only merges calls that overlap. A request that read the
+		// session just before another one finished its check arrives here with
+		// a stale copy: look again, so Jellyfin is not asked a second time.
+		cur, gerr := s.repos.AuthSession.Get(shared, sess.Id)
+		switch {
+		case errors.Is(gerr, gorm.ErrRecordNotFound):
+			return "", ErrSessionExpired
+		case gerr == nil && s.now().Sub(cur.LastValidatedAt) < revalidateEvery:
+			return "", nil
+		}
+		return s.revalidateSession(shared, sess)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +250,7 @@ func (s *Service) revalidateSession(ctx context.Context, sess *models.AuthSessio
 		_ = s.repos.AuthSession.Delete(ctx, sess.Id)
 		return "", ErrNotAdmin
 	}
-	_ = s.repos.AuthSession.Touch(ctx, sess.Id, true)
+	_ = s.repos.AuthSession.Touch(ctx, sess.Id, true, s.now())
 	return me.Name, nil
 }
 

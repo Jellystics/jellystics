@@ -103,6 +103,7 @@ docker compose up -d
 | `METRICS_API_KEY` | No | — | Pre-seeds an API key at startup. Required when `DISABLE_DASHBOARD=true` to authenticate `/metrics`. |
 | `JF_HOST` | No | — | Jellyfin server URL (e.g. `http://jellyfin:8096`). Applied at startup only when no Jellyfin server is configured yet; a server set from the setup wizard or the settings is never overwritten. Clearing the server URL in the settings lets `JF_HOST` seed it again at the next restart. |
 | `JF_API_KEY` | No | — | Jellyfin API key, used with `JF_HOST` under the same rule (only filled when no key is stored). |
+| `JELLYSTICS_TRUSTED_PROXIES` | No | — | Comma-separated IPs or CIDRs of your reverse proxies (e.g. `172.18.0.0/16`). Jellystics reads the client IP from `X-Forwarded-For` only when the request comes from one of them. Used by the login throttle. An invalid value trusts nobody and is logged. |
 
 ### Docker Secrets
 
@@ -165,6 +166,18 @@ location / {
 ```
 
 The `Upgrade` / `Connection` headers are required for WebSocket support (live sessions page).
+
+Behind a reverse proxy, also set `JELLYSTICS_TRUSTED_PROXIES` to the proxy address. Without it every client appears to come from the proxy, so the login throttle (10 failures per user and IP, 50 per IP, 50 per user, over 5 minutes, then `429`) counts them all together.
+
+---
+
+## Webhooks
+
+Webhook URLs must be `http://` or `https://`. Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, `100.100.100.200`, `metadata.google.internal`) are refused, when the webhook is saved and again when it is sent, redirects included. Addresses on your own network (`192.168.x.x`, `localhost`, ...) stay allowed, so a webhook can reach Home Assistant or ntfy. `Test` reports the real answer of the target: a `4xx` or `5xx` from it is shown as an error.
+
+## Backup & restore
+
+A restore is all or nothing: the file is validated first, then written in one transaction, so an invalid file leaves the database untouched. Backups include archived items and `jf_item_info`, and are written with `"version": 2`; older backups and Jellystat exports can still be restored. NUL bytes in text are removed on restore, like on every other write.
 
 ---
 

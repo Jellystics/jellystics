@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/database/models"
+	"github.com/Jellystics/Jellystics/internal/textutil"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -56,12 +57,24 @@ func (r *playbackRepo) RestorePlays(ctx context.Context, rows []models.JFPlaybac
 		pos[a.Id] = len(uniq)
 		uniq = append(uniq, a)
 	}
+	// Same policy as every other write: a NUL byte or broken UTF-8 in a text
+	// column is cleaned, never a reason to reject the whole restore.
+	for i := range uniq {
+		textutil.Sanitize(&uniq[i])
+	}
 	const tmp = "tmp_restore_plays"
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`CREATE TEMP TABLE ` + tmp + ` (LIKE jf_playback_activity INCLUDING DEFAULTS) ON COMMIT DROP`).Error; err != nil {
 			return err
 		}
 		if err := tx.Table(tmp).CreateInBatches(&uniq, 500).Error; err != nil {
+			return err
+		}
+		// A fresh temp table has no statistics: without them the planner
+		// assumes a handful of rows and runs the "same play" probe below as
+		// a nested loop over the whole table, which takes minutes once both
+		// sides hold tens of thousands of plays.
+		if err := tx.Exec(`ANALYZE ` + tmp).Error; err != nil {
 			return err
 		}
 		del := tx.Exec(`
@@ -278,12 +291,17 @@ func (r *pluginSyncRepo) ResetCursors(ctx context.Context) error {
 			cursor_user_data_events = 0, cursor_logins = 0`).Error
 }
 
+func playKey(a *models.JFPlaybackActivity) string { return a.Id }
+
 // importTmp is the per-transaction staging table of imported plays.
 const importTmp = "tmp_plugin_imports"
 
 func (r *pluginSyncRepo) UpsertPlays(ctx context.Context, acts []models.JFPlaybackActivity) (UpsertResult, error) {
 	var res UpsertResult
 	var plugin, imports []models.JFPlaybackActivity
+	// One page may carry the same play twice (checkpoint + closed version):
+	// the last one wins, text is sanitised.
+	acts = prepareRows(acts, playKey)
 	for _, a := range acts {
 		switch a.Source {
 		case SourceImportPBR, SourceImportJellystics:
@@ -297,10 +315,14 @@ func (r *pluginSyncRepo) UpsertPlays(ctx context.Context, acts []models.JFPlayba
 	}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if len(plugin) > 0 {
-			if err := (&playbackRepo{tx}).Upsert(ctx, plugin); err != nil {
+			skipped, err := writeRows(ctx, tx, "", plugin, playKey, &clause.OnConflict{
+				Columns:   []clause.Column{{Name: "Id"}},
+				DoUpdates: clause.AssignmentColumns(playbackUpsertColumns),
+			})
+			if err != nil {
 				return err
 			}
-			res.Plugin = len(plugin)
+			res.Plugin = len(plugin) - skipped
 		}
 		if len(imports) == 0 {
 			return nil
@@ -308,7 +330,7 @@ func (r *pluginSyncRepo) UpsertPlays(ctx context.Context, acts []models.JFPlayba
 		if err := tx.Exec(`CREATE TEMP TABLE ` + importTmp + ` (LIKE jf_playback_activity INCLUDING DEFAULTS) ON COMMIT DROP`).Error; err != nil {
 			return err
 		}
-		if err := tx.Table(importTmp).CreateInBatches(&imports, 500).Error; err != nil {
+		if _, err := writeRows(ctx, tx, importTmp, imports, playKey, nil); err != nil {
 			return err
 		}
 		// Jellystics' own imports of the same Playback Reporting rows (legacy
@@ -522,34 +544,26 @@ func (r *pluginSyncRepo) UpsertLibraryEvents(ctx context.Context, rows []models.
 	if len(rows) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "Id"}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"Kind", "At", "ItemId", "ItemType", "ItemName", "SeriesId", "AlbumId", "LibraryId",
-			"RunTimeTicks", "SizeBytes", "DateCreated", "Version",
-		}),
-	}).CreateInBatches(rows, 500).Error
+	return upsertRows(ctx, r.db, rows, "Id", func(x *models.JFLibraryEvent) string { return x.Id }, []string{
+		"Kind", "At", "ItemId", "ItemType", "ItemName", "SeriesId", "AlbumId", "LibraryId",
+		"RunTimeTicks", "SizeBytes", "DateCreated", "Version",
+	})
 }
 
 func (r *pluginSyncRepo) UpsertUserDataEvents(ctx context.Context, rows []models.JFUserDataEvent) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "Id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"At", "UserId", "ItemId", "Kind", "Reason", "Version"}),
-	}).CreateInBatches(rows, 500).Error
+	return upsertRows(ctx, r.db, rows, "Id", func(x *models.JFUserDataEvent) string { return x.Id },
+		[]string{"At", "UserId", "ItemId", "Kind", "Reason", "Version"})
 }
 
 func (r *pluginSyncRepo) UpsertLogins(ctx context.Context, rows []models.JFUserLogin) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "Id"}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"At", "UserId", "UserName", "DeviceId", "DeviceName", "Client", "ApplicationVersion",
-			"RemoteEndPoint", "Success", "Version",
-		}),
-	}).CreateInBatches(rows, 500).Error
+	return upsertRows(ctx, r.db, rows, "Id", func(x *models.JFUserLogin) string { return x.Id }, []string{
+		"At", "UserId", "UserName", "DeviceId", "DeviceName", "Client", "ApplicationVersion",
+		"RemoteEndPoint", "Success", "Version",
+	})
 }

@@ -80,12 +80,25 @@ type overviewResponse struct {
 	OnThisDay       []onThisDayRow `json:"onThisDay"`
 }
 
+// overviewSnapCols are the acts columns the overview aggregates read.
+const overviewSnapCols = `user_id, user_name, item_id, media_type, display_type, group_id, group_name,
+	library_id, started_at, ended_at, local_ts, duration, is_view, play_method, pos_end, runtime_ticks,
+	trusted_ptc, plugin_open`
+
 // GET /api/v2/overview
 func (h *V2Handler) Overview(c *gin.Context) {
 	p, ok := h.params(c)
 	if !ok {
 		return
 	}
+	// The aggregates below read one snapshot of acts (TEMP table) built once
+	// for every range they need, instead of each rebuilding the wide CTE.
+	ranges := []TimeRange{p.Range, {From: p.Range.From.Add(-24 * time.Hour), To: p.Range.To}}
+	if p.Prev != nil {
+		ranges = append(ranges, *p.Prev)
+	}
+	defer h.withSnapshot(c, &p, overviewSnapCols, ranges...)()
+
 	f := p.filter(p.Range)
 	var out overviewResponse
 	var err error

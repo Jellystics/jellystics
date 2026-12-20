@@ -35,12 +35,8 @@ func (r *userRepo) Upsert(ctx context.Context, users []models.JFUser) error {
 	if len(users) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"Name", "PrimaryImageTag", "LastLoginDate", "LastActivityDate", "IsAdministrator"}),
-		}).
-		CreateInBatches(users, 500).Error
+	return upsertRows(ctx, r.db, users, "Id", func(u *models.JFUser) string { return u.Id },
+		[]string{"Name", "PrimaryImageTag", "LastLoginDate", "LastActivityDate", "IsAdministrator"})
 }
 
 func (r *userRepo) List(ctx context.Context) ([]models.JFUser, error) {
@@ -62,12 +58,8 @@ func (r *libraryRepo) Upsert(ctx context.Context, libs []models.JFLibrary) error
 	if len(libs) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"Name", "ServerId", "IsFolder", "Type", "CollectionType", "ImageTagsPrimary", "archived"}),
-		}).
-		CreateInBatches(libs, 500).Error
+	return upsertRows(ctx, r.db, libs, "Id", func(l *models.JFLibrary) string { return l.Id },
+		[]string{"Name", "ServerId", "IsFolder", "Type", "CollectionType", "ImageTagsPrimary", "archived"})
 }
 
 func (r *libraryRepo) List(ctx context.Context) ([]models.JFLibrary, error) {
@@ -104,12 +96,7 @@ func (r *itemRepo) Upsert(ctx context.Context, items []models.JFLibraryItem) err
 	if len(items) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns(itemUpdateCols),
-		}).
-		CreateInBatches(items, 500).Error
+	return upsertRows(ctx, r.db, items, "Id", func(x *models.JFLibraryItem) string { return x.Id }, itemUpdateCols)
 }
 
 func (r *itemRepo) ArchiveNotIn(ctx context.Context, parentId string, ids []string) error {
@@ -146,12 +133,7 @@ func (r *seasonRepo) Upsert(ctx context.Context, seasons []models.JFLibrarySeaso
 	if len(seasons) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns(seasonUpdateCols),
-		}).
-		CreateInBatches(seasons, 500).Error
+	return upsertRows(ctx, r.db, seasons, "Id", func(x *models.JFLibrarySeason) string { return x.Id }, seasonUpdateCols)
 }
 
 func (r *seasonRepo) ArchiveNotIn(ctx context.Context, seriesId string, ids []string) error {
@@ -184,12 +166,7 @@ func (r *episodeRepo) Upsert(ctx context.Context, eps []models.JFLibraryEpisode)
 	if len(eps) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns(episodeUpdateCols),
-		}).
-		CreateInBatches(eps, 500).Error
+	return upsertRows(ctx, r.db, eps, "Id", func(x *models.JFLibraryEpisode) string { return x.Id }, episodeUpdateCols)
 }
 
 func (r *episodeRepo) ArchiveNotIn(ctx context.Context, seriesId string, ids []string) error {
@@ -223,12 +200,7 @@ func (r *musicArtistRepo) Upsert(ctx context.Context, artists []models.JFMusicAr
 	if len(artists) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns(artistUpdateCols),
-		}).
-		CreateInBatches(artists, 500).Error
+	return upsertRows(ctx, r.db, artists, "Id", func(x *models.JFMusicArtist) string { return x.Id }, artistUpdateCols)
 }
 
 func (r *musicArtistRepo) ArchiveNotIn(ctx context.Context, libraryId string, ids []string) error {
@@ -259,12 +231,7 @@ func (r *musicTrackRepo) Upsert(ctx context.Context, tracks []models.JFMusicTrac
 	if len(tracks) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns(trackUpdateCols),
-		}).
-		CreateInBatches(tracks, 500).Error
+	return upsertRows(ctx, r.db, tracks, "Id", func(x *models.JFMusicTrack) string { return x.Id }, trackUpdateCols)
 }
 
 func (r *musicTrackRepo) ArchiveNotIn(ctx context.Context, libraryId string, ids []string) error {
@@ -304,12 +271,8 @@ func (r *itemInfoRepo) Upsert(ctx context.Context, infos []models.JFItemInfo) er
 	if len(infos) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"Path", "Name", "Size", "Bitrate", "MediaStreams", "Type"}),
-		}).
-		CreateInBatches(infos, 500).Error
+	return upsertRows(ctx, r.db, infos, "Id", func(x *models.JFItemInfo) string { return x.Id },
+		[]string{"Path", "Name", "Size", "Bitrate", "MediaStreams", "Type"})
 }
 
 func (r *itemInfoRepo) RemoveOrphaned(ctx context.Context) error {
@@ -344,12 +307,7 @@ func (r *playbackRepo) Upsert(ctx context.Context, acts []models.JFPlaybackActiv
 	if len(acts) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns(playbackUpsertColumns),
-		}).
-		CreateInBatches(acts, 500).Error
+	return upsertRows(ctx, r.db, acts, "Id", func(x *models.JFPlaybackActivity) string { return x.Id }, playbackUpsertColumns)
 }
 
 func (r *playbackRepo) List(ctx context.Context, limit int) ([]models.JFPlaybackActivity, error) {
@@ -377,23 +335,25 @@ func (r *watchdogRepo) Upsert(ctx context.Context, entries []models.JFActivityWa
 	if len(entries) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "Id"}},
-			DoUpdates: clause.AssignmentColumns([]string{
-				"ActivityId", "IsPaused", "UserId", "UserName", "Client", "DeviceName",
-				"DeviceId", "ApplicationVersion", "NowPlayingItemId", "NowPlayingItemName",
-				"EpisodeId", "SeasonId", "SeriesName", "PlaybackDuration", "PlayMethod",
-				"ActivityDateInserted", "MediaStreams", "TranscodingInfo", "PlayState",
-				"OriginalContainer", "RemoteEndPoint", "ServerId",
-				"WatchedSeconds", "LastTickAt",
-				"ItemId", "MediaType", "RunTimeTicks", "PositionTicksStart", "WatchedMs", "PausedMs",
-				"StartedAt", "LastCheckIn", "PeriodicReporter", "RegularCheckIns", "LastServerActivity",
-				"AudioStreamIndex", "AudioLanguage", "SubtitleStreamIndex", "SubtitleLanguage",
-				"TranscodeReasons", "Bitrate", "HwAccel", "VideoRange", "PauseCount", "IsRemote",
-			}),
-		}).
-		CreateInBatches(entries, 500).Error
+	skipped, err := upsertRowsN(ctx, r.db, entries, "Id", func(x *models.JFActivityWatchdog) string { return x.Id },
+		[]string{
+			"ActivityId", "IsPaused", "UserId", "UserName", "Client", "DeviceName",
+			"DeviceId", "ApplicationVersion", "NowPlayingItemId", "NowPlayingItemName",
+			"EpisodeId", "SeasonId", "SeriesName", "PlaybackDuration", "PlayMethod",
+			"ActivityDateInserted", "MediaStreams", "TranscodingInfo", "PlayState",
+			"OriginalContainer", "RemoteEndPoint", "ServerId",
+			"WatchedSeconds", "LastTickAt",
+			"ItemId", "MediaType", "RunTimeTicks", "PositionTicksStart", "WatchedMs", "PausedMs",
+			"StartedAt", "LastCheckIn", "PeriodicReporter", "RegularCheckIns", "LastServerActivity",
+			"AudioStreamIndex", "AudioLanguage", "SubtitleStreamIndex", "SubtitleLanguage",
+			"TranscodeReasons", "Bitrate", "HwAccel", "VideoRange", "PauseCount", "IsRemote",
+		})
+	if err == nil && skipped > 0 {
+		// Good rows are saved, but the caller must know the state is incomplete
+		// (it then does not notify starts that would be replayed).
+		return &SkippedRowsError{Table: "jf_activity_watchdog", Count: skipped}
+	}
+	return err
 }
 
 func (r *watchdogRepo) List(ctx context.Context) ([]models.JFActivityWatchdog, error) {
@@ -413,15 +373,10 @@ func (r *pluginDataRepo) Upsert(ctx context.Context, rows []models.JFPluginData)
 	if len(rows) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "rowid"}},
-			DoUpdates: clause.AssignmentColumns([]string{
-				"DateCreated", "UserId", "ItemId", "ItemType", "ItemName",
-				"PlaybackMethod", "ClientName", "DeviceName", "PlayDuration", "imported", "source",
-			}),
-		}).
-		CreateInBatches(rows, 500).Error
+	return upsertRows(ctx, r.db, rows, "rowid", func(x *models.JFPluginData) string { return x.RowId }, []string{
+		"DateCreated", "UserId", "ItemId", "ItemType", "ItemName",
+		"PlaybackMethod", "ClientName", "DeviceName", "PlayDuration", "imported", "source",
+	})
 }
 
 func (r *pluginDataRepo) ListUnimported(ctx context.Context) ([]models.JFPluginData, error) {
@@ -463,6 +418,7 @@ func displayTZ() string {
 //     Jellystics tracker (or is being tracked right now): same user and item,
 //     and either overlapping in time (TZ-interpreted), or — robust to a
 //     missing/wrong TZ setting — starting within ±14 h with a similar duration.
+//
 // samePlaySrc: existing row a is the same play as staged PBR row src.
 var samePlaySrc = SamePlayCond(`a."UserId"`, `a."ItemId"`, `a."StartedAt"`, `a."PlaybackDuration"`,
 	`src."UserId"`, `src."ItemId"`, `src.started_at`, `src.dur`)
@@ -748,8 +704,8 @@ func (r *statsRepo) GetGlobalStats(ctx context.Context) (*GlobalStats, error) {
 	var stats GlobalStats
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT
-			(SELECT COUNT(*) FILTER (WHERE a."IsView") FROM jf_playback_activity a WHERE `+statsql.MediaFilter("a")+`) AS total_plays,
-			(SELECT COALESCE(SUM(a."PlaybackDuration"), 0) FROM jf_playback_activity a WHERE `+statsql.MediaFilter("a")+`) AS total_duration,
+			(SELECT COUNT(*) FILTER (WHERE a."IsView") FROM jf_playback_activity a WHERE ` + statsql.MediaFilter("a") + `) AS total_plays,
+			(SELECT COALESCE(SUM(a."PlaybackDuration"), 0) FROM jf_playback_activity a WHERE ` + statsql.MediaFilter("a") + `) AS total_duration,
 			(SELECT COUNT(*) FROM jf_users) AS total_users,
 			(SELECT COUNT(*) FROM jf_libraries WHERE archived = false) AS total_libraries
 	`).Scan(&stats).Error

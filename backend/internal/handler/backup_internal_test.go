@@ -1,14 +1,11 @@
 package handler
 
 import (
-	"context"
-	"errors"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/Jellystics/Jellystics/internal/database/models"
 	"github.com/Jellystics/Jellystics/internal/repository"
 	"github.com/Jellystics/Jellystics/internal/testutil"
 )
@@ -43,40 +40,22 @@ func TestWriteBackupFile_Success(t *testing.T) {
 	}
 }
 
-type failingSeasons struct{ repository.SeasonRepository }
-
-func (failingSeasons) ListBySeries(context.Context, string) ([]models.JFLibrarySeason, error) {
-	return nil, errors.New("boom")
-}
-
-type failingEpisodes struct{ repository.EpisodeRepository }
-
-func (failingEpisodes) ListBySeries(context.Context, string) ([]models.JFLibraryEpisode, error) {
-	return nil, errors.New("boom")
-}
-
-// TestCreateBackupFile_FailsOnSeasonOrEpisodeError verifies a read error on a
-// series' seasons or episodes fails the backup instead of silently dropping
-// them, and writes no backup file.
-func TestCreateBackupFile_FailsOnSeasonOrEpisodeError(t *testing.T) {
+// TestCreateBackupFile_FailsOnReadError verifies a read error on any table
+// fails the backup instead of silently dropping that table, and writes no
+// backup file.
+func TestCreateBackupFile_FailsOnReadError(t *testing.T) {
 	t.Chdir(t.TempDir())
 	db := testutil.NewDB(t)
-	series := "Series"
-	lib := "lib-1"
-	if err := db.Create(&models.JFLibrary{Id: lib}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&models.JFLibraryItem{Id: "series-1", ParentId: &lib, Type: &series}).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	for name, swap := range map[string]func(*repository.Container){
-		"seasons":  func(r *repository.Container) { r.Season = failingSeasons{r.Season} },
-		"episodes": func(r *repository.Container) { r.Episode = failingEpisodes{r.Episode} },
+	repos := repository.New(db)
+	for _, table := range []string{
+		"jf_libraries", "jf_library_items", "jf_library_seasons", "jf_library_episodes",
+		"jf_item_info", "jf_users", "jf_playback_activity", "jf_playback_reporting_plugin_data",
 	} {
-		t.Run(name, func(t *testing.T) {
-			repos := repository.New(db)
-			swap(repos)
+		t.Run(table, func(t *testing.T) {
+			if err := db.Exec(`ALTER TABLE ` + table + ` RENAME TO ` + table + `_gone`).Error; err != nil {
+				t.Fatal(err)
+			}
+			defer db.Exec(`ALTER TABLE ` + table + `_gone RENAME TO ` + table)
 			if _, err := createBackupFile(t.Context(), repos); err == nil {
 				t.Fatal("createBackupFile succeeded, want an error")
 			}

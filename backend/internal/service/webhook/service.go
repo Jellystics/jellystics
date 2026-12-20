@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -14,11 +15,12 @@ import (
 )
 
 type Service struct {
-	repos *repository.Container
+	repos    *repository.Container
+	resolver Resolver
 }
 
 func New(repos *repository.Container) *Service {
-	return &Service{repos: repos}
+	return &Service{repos: repos, resolver: net.DefaultResolver}
 }
 
 func (s *Service) List(ctx context.Context) ([]models.Webhook, error) {
@@ -96,7 +98,7 @@ func (s *Service) Fire(ctx context.Context, eventType string, data map[string]an
 			continue
 		}
 		payload := s.buildDiscordPayload(ctx, hook, eventType, data)
-		if err := fireHTTP(ctx, hook.Url, payload); err != nil {
+		if err := s.fireHTTP(ctx, hook.Url, payload); err != nil {
 			errs = append(errs, fmt.Errorf("webhook %d: %w", hook.Id, err))
 		} else {
 			// Touch only last_triggered: a full Save of the row read before the
@@ -239,21 +241,8 @@ func embedField(name, value string, inline bool) map[string]any {
 
 // ─── HTTP ─────────────────────────────────────────────────────────────────────
 
-func fireHTTP(ctx context.Context, url string, payload any) error {
+func (s *Service) fireHTTP(ctx context.Context, url string, payload any) error {
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("HTTP %d from Discord", resp.StatusCode)
-	}
-	return nil
+	_, err := s.Send(ctx, http.MethodPost, url, nil, bytes.NewReader(body))
+	return err
 }

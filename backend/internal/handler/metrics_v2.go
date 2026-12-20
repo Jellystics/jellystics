@@ -76,14 +76,18 @@ type metricDim struct {
 	name, label string
 	join, where string
 	key, value  string // GROUP BY expression and label expression
+	id          string // entity id expression when several entities can share a label ("" = the label is the key)
 	limit       int
 }
 
+// userLimit caps every per-user family (user_views, user_play_method_views ...).
+const userLimit = 500
+
 var metricDims = []metricDim{
-	{name: "user", label: "user", key: "user_id", value: "COALESCE(MAX(user_name), 'Unknown')", limit: 500},
+	{name: "user", label: "user", key: "user_id", id: "COALESCE(user_id, '')", value: "COALESCE(MAX(user_name), 'Unknown')", limit: userLimit},
 	{name: "library", label: "library",
 		join: `JOIN jf_libraries l ON l."Id" = acts.library_id AND l.archived = false`,
-		key:  `l."Id"`, value: `COALESCE(MAX(l."Name"), 'Unknown')`, limit: 100},
+		key:  `l."Id"`, id: `l."Id"`, value: `COALESCE(MAX(l."Name"), 'Unknown')`, limit: 100},
 	{name: "media_type", label: "type", key: "display_type", value: "display_type", limit: 10},
 	{name: "client", label: "client", where: `client IS NOT NULL AND client <> ''`,
 		key: "client", value: "client", limit: 50},
@@ -91,6 +95,7 @@ var metricDims = []metricDim{
 }
 
 type dimRow struct {
+	Id    string
 	Label string
 	Views int64
 	Watch int64
@@ -106,104 +111,153 @@ type metricLabelCount struct {
 }
 
 // collectV2 exports the jellystics_* series.
-func (c *MetricsCollector) collectV2(ctx context.Context, ch chan<- prometheus.Metric) {
+//
+// A section whose query failed exports NO series (never a fake zero) and is
+// counted in jellystics_exporter_query_errors. userLabels / libLabels are the
+// rosters shared with the jellyfin_* families (nil when unavailable).
+func (c *MetricsCollector) collectV2(ctx context.Context, ch chan<- prometheus.Metric, userLabels, libLabels *labeler) {
 	// ── Totals ────────────────────────────────────────────────────────────────
 	var overall struct {
 		Views, Clicks, Watch, Paused, Seeks int64
 		LastPlay                            *time.Time
 	}
-	q, args := acts().sql(`
-		SELECT COUNT(*) FILTER (WHERE is_view)::bigint AS views,
-		       COUNT(*)::bigint AS clicks,
-		       COALESCE(SUM(duration), 0)::bigint AS watch,
-		       COALESCE(SUM(paused_seconds), 0)::bigint AS paused,
-		       COALESCE(SUM(seek_count) FILTER (WHERE plugin_closed), 0)::bigint AS seeks,
-		       MAX(ended_at) AS last_play
+	q, args := c.dimActs().sql(`
+		SELECT ` + c.aViews() + `::bigint AS views,
+		       ` + c.aClicks() + `::bigint AS clicks,
+		       ` + c.aWatch() + `::bigint AS watch,
+		       ` + c.aPaused() + `::bigint AS paused,
+		       ` + c.aSeeks() + `::bigint AS seeks,
+		       ` + c.aLastPlay() + ` AS last_play
 		FROM acts`)
-	c.query(ctx, "overall", &overall, q, args...)
-	c.gauge(ch, "views", float64(overall.Views))
-	c.gauge(ch, "clicks", float64(overall.Clicks))
-	c.gauge(ch, "watch_seconds", float64(overall.Watch))
-	c.gauge(ch, "paused_seconds", float64(overall.Paused))
-	c.gauge(ch, "seeks", float64(overall.Seeks))
-	if overall.LastPlay != nil {
-		c.gauge(ch, "last_play_timestamp_seconds", float64(overall.LastPlay.Unix()))
+	if c.query(ctx, "overall", &overall, q, args...) {
+		c.gauge(ch, "views", float64(overall.Views))
+		c.gauge(ch, "clicks", float64(overall.Clicks))
+		c.gauge(ch, "watch_seconds", float64(overall.Watch))
+		c.gauge(ch, "paused_seconds", float64(overall.Paused))
+		c.gauge(ch, "seeks", float64(overall.Seeks))
+		if overall.LastPlay != nil {
+			c.gauge(ch, "last_play_timestamp_seconds", float64(overall.LastPlay.Unix()))
+		}
 	}
 
 	var pauses int64
-	q, args = acts().sql(`SELECT COALESCE(SUM(q."PauseCount"), 0)::bigint FROM acts JOIN jf_playback_activity q ON q."Id" = acts.id`)
-	c.query(ctx, "quality", &pauses, q, args...)
-	c.gauge(ch, "pauses", float64(pauses))
+	q, args = c.acts().sql(`SELECT COALESCE(SUM(` + c.qval(qcPauses) + `), 0)::bigint FROM acts` + c.qJoin())
+	if c.query(ctx, "quality", &pauses, q, args...) {
+		c.gauge(ch, "pauses", float64(pauses))
+	}
 
 	var rows, size int64
-	c.query(ctx, "database", &rows, `SELECT COUNT(*)::bigint FROM jf_playback_activity`)
-	c.query(ctx, "database", &size, `SELECT pg_database_size(current_database())::bigint`)
-	c.gauge(ch, "playback_rows", float64(rows))
-	c.gauge(ch, "database_size_bytes", float64(size))
+	if c.query(ctx, "database", &rows, `SELECT COUNT(*)::bigint FROM jf_playback_activity`) {
+		c.gauge(ch, "playback_rows", float64(rows))
+	}
+	if c.query(ctx, "database", &size, `SELECT pg_database_size(current_database())::bigint`) {
+		c.gauge(ch, "database_size_bytes", float64(size))
+	}
 
 	// ── Breakdowns ────────────────────────────────────────────────────────────
+	topUsers := map[string]string{} // user id -> label, for the users exported below
+	userDimOK := false
 	for _, dim := range metricDims {
 		where := ""
 		if dim.where != "" {
 			where = "WHERE " + dim.where
 		}
+		idExpr := "''"
+		if dim.id != "" {
+			idExpr = dim.id
+		}
 		var out []dimRow
-		q, args = acts().sql(`
-			SELECT ` + dim.value + ` AS label,
-			       COUNT(*) FILTER (WHERE is_view)::bigint AS views,
-			       COALESCE(SUM(duration), 0)::bigint AS watch
+		q, args = c.dimActs().sql(`
+			SELECT ` + idExpr + ` AS id, ` + dim.value + ` AS label,
+			       ` + c.aViews() + `::bigint AS views,
+			       ` + c.aWatch() + `::bigint AS watch
 			FROM acts ` + dim.join + ` ` + where + `
 			GROUP BY ` + dim.key + `
-			ORDER BY views DESC, watch DESC
+			ORDER BY views DESC, watch DESC, ` + dim.key + ` NULLS LAST
 			LIMIT ` + strconv.Itoa(dim.limit))
-		c.query(ctx, "dimensions", &out, q, args...)
-		labels := labelDeduper{}
+		if !c.query(ctx, "dimensions", &out, q, args...) {
+			continue
+		}
+		// Entities keyed by an id (users, libraries) share one label roster
+		// with the jellyfin_* families; the others are keyed by their (unique)
+		// label value.
+		var lab *labeler
+		switch dim.name {
+		case "user":
+			lab = userLabels
+		case "library":
+			lab = libLabels
+		}
+		if dim.id != "" && lab == nil {
+			entries := make([]labelEntry, 0, len(out))
+			for _, r := range out {
+				entries = append(entries, labelEntry{r.Id, r.Label})
+			}
+			lab = newLabeler(entries)
+		}
 		for _, r := range out {
-			name := labels.unique(r.Label)
+			name := r.Label
+			if dim.id != "" {
+				name = lab.label(r.Id, r.Label)
+			}
+			if dim.name == "user" {
+				topUsers[r.Id] = name
+			}
 			c.gauge(ch, dim.name+"_views", float64(r.Views), name)
 			c.gauge(ch, dim.name+"_watch_seconds", float64(r.Watch), name)
+		}
+		if dim.name == "user" {
+			userDimOK = true
+			if userLabels == nil {
+				userLabels = lab
+			}
 		}
 	}
 
 	// ── User × playback method ────────────────────────────────────────────────
+	// Same users, same labels and same cap as jellystics_user_views: only the
+	// users exported there get a series here.
 	var um []struct {
-		UserId, User, Method string
-		Views                int64
+		UserId, Method string
+		Views          int64
 	}
-	q, args = acts().sql(`
-		SELECT user_id, COALESCE(MAX(user_name), 'Unknown') AS "user", play_method AS method,
-		       COUNT(*) FILTER (WHERE is_view)::bigint AS views
-		FROM acts GROUP BY user_id, play_method
-		HAVING COUNT(*) FILTER (WHERE is_view) > 0`)
-	c.query(ctx, "user_play_method", &um, q, args...)
-	userNames := map[string]string{}
-	userLabels := labelDeduper{}
-	for _, r := range um {
-		if _, ok := userNames[r.UserId]; !ok {
-			userNames[r.UserId] = userLabels.unique(r.User)
+	q, args = c.dimActs().sql(`
+		SELECT user_id AS user_id, play_method AS method, ` + c.aViews() + `::bigint AS views
+		FROM acts
+		WHERE user_id IN (
+			SELECT user_id FROM acts GROUP BY user_id
+			ORDER BY ` + c.aViews() + ` DESC, ` + c.aWatch() + ` DESC, user_id NULLS LAST
+			LIMIT ` + strconv.Itoa(userLimit) + `)
+		GROUP BY user_id, play_method
+		HAVING ` + c.aViews() + ` > 0
+		ORDER BY user_id NULLS LAST, play_method`)
+	if userDimOK && c.query(ctx, "user_play_method", &um, q, args...) {
+		for _, r := range um {
+			name, ok := topUsers[r.UserId]
+			if !ok {
+				continue // not exported in jellystics_user_views
+			}
+			c.gauge(ch, "user_play_method_views", float64(r.Views), name, r.Method)
 		}
-		c.gauge(ch, "user_play_method_views", float64(r.Views), userNames[r.UserId], r.Method)
 	}
 
 	// ── Playback quality (views) ──────────────────────────────────────────────
-	c.labelCounts(ctx, ch, "origin_views", `
-		CASE WHEN q."IsRemote" IS TRUE THEN 'remote' WHEN q."IsRemote" IS FALSE THEN 'local' ELSE 'unknown' END`, "")
-	c.labelCounts(ctx, ch, "hw_accel_views", `COALESCE(NULLIF(lower(q."HwAccel"), ''), 'none')`, "")
-	c.labelCounts(ctx, ch, "video_range_views", `COALESCE(NULLIF(upper(q."VideoRange"), ''), 'UNKNOWN')`, "")
-	c.labelCounts(ctx, ch, "audio_language_views", `lower(q."AudioLanguage")`, `q."AudioLanguage" IS NOT NULL AND q."AudioLanguage" <> ''`)
-	c.labelCounts(ctx, ch, "subtitle_language_views", `COALESCE(NULLIF(lower(q."SubtitleLanguage"), ''), 'none')`, capturedCond("q"))
-	c.labelCounts(ctx, ch, "source_views", `COALESCE(NULLIF(q.source, ''), 'unknown')`, "")
+	c.labelCounts(ctx, ch, "origin_views", qcOrigin)
+	c.labelCounts(ctx, ch, "hw_accel_views", qcHwAccel)
+	c.labelCounts(ctx, ch, "video_range_views", qcVideoRange)
+	c.labelCounts(ctx, ch, "audio_language_views", qcAudioLang)
+	c.labelCounts(ctx, ch, "subtitle_language_views", qcSubtitleLang)
+	c.labelCounts(ctx, ch, "source_views", qcSource)
 
 	// Transcode reasons: stored as a JSON array or a comma-separated string.
 	var reasonRows []struct {
 		Reasons *string
 		N       int64
 	}
-	q, args = acts().where(`a."IsView"`).sql(`
-		SELECT COALESCE(q."TranscodeReasons",
-		       CASE WHEN jsonb_typeof(q."TranscodingInfo") = 'object' THEN q."TranscodingInfo"->'TranscodeReasons' END)::text AS reasons,
+	q, args = c.acts().whereS(`a."IsView"`, `is_view`).sql(`
+		SELECT ` + c.qval(qcReasons) + ` AS reasons,
 		       COUNT(*)::bigint AS n
-		FROM acts JOIN jf_playback_activity q ON q."Id" = acts.id
+		FROM acts` + c.qJoin() + `
 		GROUP BY 1`)
 	c.query(ctx, "reasons", &reasonRows, q, args...)
 	reasons := map[string]int64{}
@@ -221,10 +275,10 @@ func (c *MetricsCollector) collectV2(ctx context.Context, ch chan<- prometheus.M
 		Method string
 		Avg    float64
 	}
-	q, args = acts().sql(`
-		SELECT play_method AS method, AVG(q."Bitrate")::float8 AS avg
-		FROM acts JOIN jf_playback_activity q ON q."Id" = acts.id
-		WHERE q."Bitrate" IS NOT NULL AND q."Bitrate" > 0
+	q, args = c.acts().sql(`
+		SELECT play_method AS method, AVG(` + c.qval(qcBitrate) + `)::float8 AS avg
+		FROM acts` + c.qJoin() + `
+		WHERE ` + c.qval(qcBitrate) + ` IS NOT NULL AND ` + c.qval(qcBitrate) + ` > 0
 		GROUP BY play_method`)
 	c.query(ctx, "bitrate", &br, q, args...)
 	for _, r := range br {
@@ -235,16 +289,82 @@ func (c *MetricsCollector) collectV2(ctx context.Context, ch chan<- prometheus.M
 	c.collectLive(ctx, ch)
 }
 
-// labelCounts exports views grouped by a SQL expression over the playback row
-// (alias q) for the counted views of acts. where is an optional extra filter.
-func (c *MetricsCollector) labelCounts(ctx context.Context, ch chan<- prometheus.Metric, metric, expr, where string) {
-	if where != "" {
-		where = "AND " + where
+// qualityCol is one per-row playback-quality value read from the playback row
+// (alias q) of an acts row. In the acts snapshot it is a precomputed column
+// (name), so the quality families do not each join jf_playback_activity again.
+// where, when set, is the condition under which the value exists (NULL else).
+type qualityCol struct{ name, expr, where string }
+
+var (
+	qcPauses = qualityCol{name: "q_pauses", expr: `q."PauseCount"`}
+	qcOrigin = qualityCol{name: "q_origin",
+		expr: `CASE WHEN q."IsRemote" IS TRUE THEN 'remote' WHEN q."IsRemote" IS FALSE THEN 'local' ELSE 'unknown' END`}
+	qcHwAccel    = qualityCol{name: "q_hw_accel", expr: `COALESCE(NULLIF(lower(q."HwAccel"), ''), 'none')`}
+	qcVideoRange = qualityCol{name: "q_video_range", expr: `COALESCE(NULLIF(upper(q."VideoRange"), ''), 'UNKNOWN')`}
+	qcAudioLang  = qualityCol{name: "q_audio_language", expr: `lower(q."AudioLanguage")`,
+		where: `q."AudioLanguage" IS NOT NULL AND q."AudioLanguage" <> ''`}
+	qcSubtitleLang = qualityCol{name: "q_subtitle_language", expr: `COALESCE(NULLIF(lower(q."SubtitleLanguage"), ''), 'none')`,
+		where: capturedCond("q")}
+	qcSource  = qualityCol{name: "q_source", expr: `COALESCE(NULLIF(q.source, ''), 'unknown')`}
+	qcReasons = qualityCol{name: "q_reasons", expr: `COALESCE(q."TranscodeReasons",
+		       CASE WHEN jsonb_typeof(q."TranscodingInfo") = 'object' THEN q."TranscodingInfo"->'TranscodeReasons' END)::text`}
+	qcBitrate = qualityCol{name: "q_bitrate", expr: `q."Bitrate"`}
+
+	qualityCols = []qualityCol{qcPauses, qcOrigin, qcHwAccel, qcVideoRange, qcAudioLang, qcSubtitleLang, qcSource, qcReasons, qcBitrate}
+)
+
+// qualitySnapCols is the select list that materialises the quality columns.
+func qualitySnapCols() string {
+	parts := make([]string, len(qualityCols))
+	for i, qc := range qualityCols {
+		if qc.where != "" {
+			parts[i] = `CASE WHEN ` + qc.where + ` THEN ` + qc.expr + ` END AS ` + qc.name
+		} else {
+			parts[i] = qc.expr + ` AS ` + qc.name
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// qJoin joins the playback row (alias q) unless the snapshot already carries
+// the quality columns.
+func (c *MetricsCollector) qJoin() string {
+	if c.snap != nil {
+		return ""
+	}
+	return ` JOIN jf_playback_activity q ON q."Id" = acts.id`
+}
+
+// qval is the SQL value of a quality column in the current mode.
+func (c *MetricsCollector) qval(qc qualityCol) string {
+	if c.snap != nil {
+		return qc.name
+	}
+	return qc.expr
+}
+
+// qwhere is the SQL condition "the value exists" ("" when always).
+func (c *MetricsCollector) qwhere(qc qualityCol) string {
+	switch {
+	case qc.where == "":
+		return ""
+	case c.snap != nil:
+		return qc.name + ` IS NOT NULL`
+	}
+	return qc.where
+}
+
+// labelCounts exports views grouped by a quality column for the counted views
+// of acts.
+func (c *MetricsCollector) labelCounts(ctx context.Context, ch chan<- prometheus.Metric, metric string, qc qualityCol) {
+	where := ""
+	if w := c.qwhere(qc); w != "" {
+		where = "AND " + w
 	}
 	var out []metricLabelCount
-	q, args := acts().where(`a."IsView"`).sql(`
-		SELECT ` + expr + ` AS label, COUNT(*)::bigint AS n
-		FROM acts JOIN jf_playback_activity q ON q."Id" = acts.id
+	q, args := c.acts().whereS(`a."IsView"`, `is_view`).sql(`
+		SELECT ` + c.qval(qc) + ` AS label, COUNT(*)::bigint AS n
+		FROM acts` + c.qJoin() + `
 		WHERE true ` + where + `
 		GROUP BY 1 ORDER BY n DESC LIMIT 50`)
 	c.query(ctx, "quality", &out, q, args...)
