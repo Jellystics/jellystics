@@ -51,8 +51,8 @@ There is no telemetry.
 
 ### Can I stop tracking one person?
 
-Yes: switch them off in **Settings → Configuration → Tracking**. The built-in tracker stops recording their plays.
-Their past plays stay in the history.
+Yes: switch them off in **Settings → Configuration → Tracking**. Their plays are no longer recorded, whether they come
+from the tracker, the plugin or an import. Their past plays stay in the history.
 
 ## Numbers
 

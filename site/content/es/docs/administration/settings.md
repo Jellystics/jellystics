@@ -63,15 +63,10 @@ Consulta [datos recopilados](/docs/plugin/collected-data).
 *El seguimiento de actividad ignora las bibliotecas y usuarios sin seguimiento.* Un interruptor por biblioteca y por
 usuario.
 
-- Desactivar un **usuario** hace que el seguimiento integrado deje de registrar sus reproducciones a partir de ese
-  momento. Una reproducción en curso se descarta. Las reproducciones pasadas se quedan en el historial.
-- Los interruptores se aplican al seguimiento integrado. Las reproducciones registradas por el plugin no se filtran
-  con ellos.
-
-::: note
-En esta versión, los interruptores de biblioteca se guardan, pero el seguimiento no filtra las reproducciones con
-ellos.
-:::
+- Desactivar un **usuario** o una **biblioteca** hace que sus reproducciones dejen de registrarse a partir de ese
+  momento, vengan de donde vengan: el seguimiento integrado, el plugin Jellystics, la sincronización de Playback
+  Reporting o una importación TSV. Una reproducción en curso se descarta.
+- Las reproducciones pasadas se quedan en el historial, y restaurar una copia devuelve todo lo que contiene.
 
 ### Zona horaria
 
@@ -88,7 +83,8 @@ Reporting y sigue la salida. Consulta [tareas](/docs/administration/tasks).
 Crea, descarga, restaura y borra copias de seguridad. Consulta
 [copia de seguridad y restauración](/docs/administration/backup-restore).
 
-La sección también tiene una tarjeta **Retención de registros** que guarda un número de días (30 por defecto).
+La sección también tiene una tarjeta **Retención de registros**: las entradas del registro de tareas más antiguas que
+ese número de días (30 por defecto) se borran, una vez al día y al arrancar.
 
 ## Registros
 
@@ -113,7 +109,8 @@ Notificaciones de reproducción en tu teléfono, a través de la aplicación ins
 ![Ajustes, acerca de](shot:settings-about "Versión instalada y última versión, y enlaces.")
 
 **Versión instalada**, **Última versión** (leída de las etiquetas de GitHub del proyecto al abrir la página) y una
-etiqueta **Al día** o **Actualización disponible** con **Descargar la actualización** (las notas de la versión).
+etiqueta **Al día** o **Actualización disponible** con **Descargar la actualización** (las notas de la versión), o **No
+se pudo comprobar si hay actualizaciones** cuando no se puede llegar a GitHub.
 **Buscar actualizaciones** vuelve a consultar. **Repositorio de GitHub** y **Abrir una incidencia** abren el proyecto.
 Para actualizar, consulta [actualizar Jellystics](/docs/getting-started/update).
 

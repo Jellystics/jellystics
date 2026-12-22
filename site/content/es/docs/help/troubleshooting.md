@@ -94,6 +94,14 @@ docker exec jellystics wget -qO- http://jellyfin:8096/System/Info/Public
 **Causa.** Jellyfin rechazó las credenciales. **Solución.** Inicia sesión en la aplicación web de Jellyfin con las
 mismas credenciales para comprobarlas.
 
+### *Demasiados intentos fallidos* (`429`)
+
+**Causa.** Demasiadas contraseñas erróneas en 5 minutos, desde tu dirección o para tu nombre de usuario. Detrás de un
+proxy inverso no declarado, todo el mundo cuenta como una sola dirección.
+
+**Solución.** Espera 5 minutos. Detrás de un proxy, define
+[`JELLYSTICS_TRUSTED_PROXIES`](/docs/administration/reverse-proxy#indica-tu-proxy-a-jellystics).
+
 ### *Se requiere acceso de administrador*
 
 **Causa.** Solo los administradores de Jellyfin pueden usar el panel. **Solución.** Usa una cuenta de administrador.
@@ -177,16 +185,9 @@ bibliotecas de tipo películas, series y música.
 **Solución.** Ejecútala ahora: **Ajustes → Tareas → Full Jellyfin Sync → Ejecutar**, o <kbd>Ctrl</kbd> <kbd>K</kbd> →
 **Sincronizar**. La salida de la tarea indica *Skipping library … (type "…" not tracked)* para los demás tipos.
 
-### La sincronización nocturna nunca se ejecuta
+### *Ya hay otra tarea en curso*
 
-**Causa.** En una instalación nueva, las programaciones solo se activan cuando se ha guardado algún ajuste de tarea.
-
-**Solución.** **Ajustes → Tareas → Full Jellyfin Sync → Guardar**. El registro indica entonces
-`[scheduler] scheduled "Full Jellyfin Sync" with expression "0 0 * * *"`.
-
-### Una tarea no hace nada cuando hago clic en Ejecutar
-
-**Causa.** Hay otra tarea en curso: Jellystics ejecuta una a la vez y omite las demás.
+**Causa.** Jellystics ejecuta una tarea a la vez y rechaza un lanzamiento manual mientras otra está en curso.
 
 **Solución.** Espera a que desaparezca la etiqueta **En curso** y vuelve a ejecutarla.
 
@@ -266,13 +267,6 @@ normalmente una IP de una red Docker detectada automáticamente.
 **Causa.** El proxy inverso limita el tamaño de la petición (1 MB por defecto en nginx).
 
 **Solución.** Aumenta `client_max_body_size`. Consulta [proxy inverso](/docs/administration/reverse-proxy).
-
-### Una copia subida no aparece en la lista
-
-**Causa.** En esta versión, **Subir una copia** guarda el archivo fuera de la lista.
-
-**Solución.** Cópialo en la carpeta de copias: `docker cp "my-backup.json" "jellystics:/app/data/backups/"`, recarga
-y después **Restaurar**. Consulta [copia de seguridad y restauración](/docs/administration/backup-restore).
 
 ### Han desaparecido copias antiguas
 

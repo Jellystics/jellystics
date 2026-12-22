@@ -52,8 +52,8 @@ No hay telemetría.
 
 ### ¿Puedo dejar de seguir a una persona?
 
-Sí: desactívala en **Ajustes → Configuración → Seguimiento**. El seguimiento integrado deja de registrar sus
-reproducciones. Sus reproducciones pasadas se quedan en el historial.
+Sí: desactívala en **Ajustes → Configuración → Seguimiento**. Sus reproducciones dejan de registrarse, vengan del
+seguimiento, del plugin o de una importación. Sus reproducciones pasadas se quedan en el historial.
 
 ## Cifras
 

@@ -20,7 +20,7 @@ installed on your home screen.
 - The stop **replaces** the start notification of the same play, so you do not pile up two messages per play.
 - Tapping a notification opens the **Live** page.
 - Only **movies and episodes**: no music, no trailers.
-- You are **never notified about your own playback**, and untracked users send nothing.
+- You are **never notified about your own playback**, and untracked users and libraries send nothing.
 - Notifications are written in the language the app had when you turned them on (English, French or Spanish).
 
 ## Requirements

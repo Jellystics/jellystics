@@ -38,11 +38,6 @@ Tasks are scheduled with 5-field cron expressions (`minute hour day month weekda
 For each task, turn on **Schedule** if needed, check the **Cron expression** and click **Save**. You should see
 *Schedule saved*.
 
-::: warning Save the full sync schedule once
-On a new installation, the nightly **Full Jellyfin Sync** is only scheduled once a task setting has been saved. Click
-**Save** on its cron expression once, even if you keep `0 0 * * *`.
-:::
-
 Leave **Jellyfin Playback Reporting Plugin Sync** off unless you want to import the history of the official Playback
 Reporting plugin: see [Import Playback Reporting](/docs/integrations/import-playback-reporting).
 
@@ -52,8 +47,8 @@ Reporting plugin: see [Import Playback Reporting](/docs/integrations/import-play
 for example a test account or a library of home videos.
 
 ::: note
-Untracked libraries and users are ignored by the Jellystics tracker. The plugin records everything on the Jellyfin side,
-so plays it records are still synced.
+Plays of untracked libraries and users are no longer recorded, whether they come from the tracker, the plugin or an
+import. The history already recorded stays.
 :::
 
 ### Check the time zone

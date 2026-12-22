@@ -40,11 +40,6 @@ fuseau horaire `TZ`.
 Pour chaque tâche, activez **Planifier** si besoin, vérifiez l'**Expression cron** et cliquez sur **Enregistrer**. Vous
 devez voir *Planification enregistrée*.
 
-::: warning Enregistrez une fois la planification de la synchronisation complète
-Sur une nouvelle installation, la **Full Jellyfin Sync** nocturne n'est planifiée qu'une fois qu'un réglage de tâche a
-été enregistré. Cliquez une fois sur **Enregistrer** sous son expression cron, même si vous gardez `0 0 * * *`.
-:::
-
 Laissez **Jellyfin Playback Reporting Plugin Sync** désactivée, sauf si vous voulez importer l'historique du plugin
 officiel Playback Reporting : voir [Importer Playback Reporting](/docs/integrations/import-playback-reporting).
 
@@ -54,8 +49,8 @@ officiel Playback Reporting : voir [Importer Playback Reporting](/docs/integrat
 ignorer, par exemple un compte de test ou une bibliothèque de vidéos de famille.
 
 ::: note
-Les bibliothèques et utilisateurs non suivis sont ignorés par le suivi de Jellystics. Le plugin enregistre tout côté
-Jellyfin : les lectures qu'il enregistre sont donc tout de même synchronisées.
+Les lectures des bibliothèques et utilisateurs non suivis ne sont plus enregistrées, qu'elles viennent du suivi, du
+plugin ou d'un import. L'historique déjà enregistré reste.
 :::
 
 ### Vérifier le fuseau horaire

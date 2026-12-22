@@ -53,8 +53,8 @@ seasons, and items that were never watched:
 
 - **Full Jellyfin Sync**: every library, item, season, episode, track and user. It is meant to run every night (see
   [Tasks](/docs/administration/tasks)).
-- **Recently Added Sync**: only the latest items of each library. Off by default; turn it on to see new items within
-  the hour.
+- **Recently Added Sync**: only the newest items of each type in each library. Off by default; turn it on to see new
+  items within the hour.
 
 ::: note
 A user exists in Jellystics after a full sync. Run it once right after installing, and again after creating new

@@ -55,8 +55,8 @@ les durées, les séries et les saisons, ainsi que les contenus jamais regardés
 
 - **Full Jellyfin Sync** : toutes les bibliothèques, tous les contenus, saisons, épisodes, pistes et utilisateurs.
   Elle est prévue pour tourner chaque nuit (voir [Tâches](/docs/administration/tasks)).
-- **Recently Added Sync** : seulement les derniers contenus de chaque bibliothèque. Désactivée par défaut ; activez-la
-  pour voir les nouveautés dans l'heure.
+- **Recently Added Sync** : seulement les contenus les plus récents de chaque type dans chaque bibliothèque. Désactivée
+  par défaut ; activez-la pour voir les nouveautés dans l'heure.
 
 ::: note
 Un utilisateur n'existe dans Jellystics qu'après une synchronisation complète. Lancez-la une fois juste après

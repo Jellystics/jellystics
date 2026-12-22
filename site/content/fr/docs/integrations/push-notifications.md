@@ -20,7 +20,7 @@ notification vient de Jellystics installé sur votre écran d'accueil.
 - L'arrêt **remplace** la notification de début de la même lecture : vous n'accumulez pas deux messages par lecture.
 - Toucher une notification ouvre la page **En direct**.
 - Seulement les **films et épisodes** : pas de musique, pas de bandes-annonces.
-- Vous n'êtes **jamais notifié de vos propres lectures**, et les utilisateurs non suivis n'envoient rien.
+- Vous n'êtes **jamais notifié de vos propres lectures**, et les utilisateurs et bibliothèques non suivis n'envoient rien.
 - Les notifications sont rédigées dans la langue qu'avait l'application quand vous les avez activées (anglais,
   français ou espagnol).
 

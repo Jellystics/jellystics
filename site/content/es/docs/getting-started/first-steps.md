@@ -38,11 +38,6 @@ Las tareas se programan con expresiones cron de 5 campos (`minute hour day month
 Para cada tarea, activa **Programar** si hace falta, revisa la **Expresión cron** y haz clic en **Guardar**. Deberías
 ver *Programación guardada*.
 
-::: warning Guarda una vez la programación de la sincronización completa
-En una instalación nueva, la **Full Jellyfin Sync** nocturna solo queda programada cuando se ha guardado algún ajuste
-de tarea. Haz clic una vez en **Guardar** en su expresión cron, aunque mantengas `0 0 * * *`.
-:::
-
 Deja **Jellyfin Playback Reporting Plugin Sync** desactivada salvo que quieras importar el historial del plugin oficial
 Playback Reporting: consulta [Importar Playback Reporting](/docs/integrations/import-playback-reporting).
 
@@ -52,8 +47,8 @@ Playback Reporting: consulta [Importar Playback Reporting](/docs/integrations/im
 ignorar, por ejemplo una cuenta de pruebas o una biblioteca de vídeos caseros.
 
 ::: note
-El seguimiento de Jellystics ignora las bibliotecas y los usuarios desactivados. El plugin registra todo del lado de
-Jellyfin, así que las reproducciones que registra se siguen sincronizando.
+Las reproducciones de las bibliotecas y los usuarios desactivados dejan de registrarse, vengan del seguimiento, del
+plugin o de una importación. El historial ya registrado se conserva.
 :::
 
 ### Comprueba la zona horaria

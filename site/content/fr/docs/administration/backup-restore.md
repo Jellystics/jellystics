@@ -9,7 +9,7 @@ une synchronisation, pas les lectures. Cette page présente les deux façons de 
 | | Sauvegarde Jellystics (JSON) | Dump de la base (`pg_dump`) |
 |---|---|---|
 | Créée depuis | **Réglages → Sauvegardes**, ou la tâche **Backup** | Une commande sur l'hôte |
-| Contient | Bibliothèques, titres, saisons, épisodes, utilisateurs, **toutes les lectures**, lignes Playback Reporting pas encore importées | **Tout** : lectures, catalogue, réglages, clés d'API, webhooks, planifications, sessions |
+| Contient | Bibliothèques, titres, saisons, épisodes, musique, utilisateurs, **toutes les lectures**, événements du plugin, lignes Playback Reporting pas encore importées | **Tout** : lectures, catalogue, réglages, clés d'API, webhooks, planifications, sessions |
 | Se restaure dans | N'importe quel Jellystics, même s'il contient déjà des données (fusion) | Une base vide (remplacement) |
 | Lit aussi | Les anciennes sauvegardes Jellystics et les sauvegardes **Jellystat** | — |
 | Idéal pour | Des sauvegardes automatiques régulières, fusionner des historiques, venir de Jellystat | Migrer vers un nouveau serveur, reprise après sinistre |
@@ -85,10 +85,13 @@ une donnée personnelle.
 
 ### Ce qu'une sauvegarde ne contient pas
 
-Les réglages (URL et clé d'API Jellyfin, utilisateurs non suivis), les planifications des tâches, les clés d'API, les
-webhooks, les abonnements push, les sessions du tableau de bord, ainsi que les pistes et artistes de musique. Après une
-restauration dans une nouvelle installation, redéfinissez-les et lancez une **Full Jellyfin Sync** : le catalogue,
-musique comprise, revient depuis Jellyfin.
+Les réglages (URL et clé d'API Jellyfin, utilisateurs et bibliothèques non suivis), les planifications des tâches, les
+clés d'API, les webhooks, les abonnements push et les sessions du tableau de bord. Après une restauration dans une
+nouvelle installation, redéfinissez-les et lancez une **Full Jellyfin Sync**.
+
+Des tables peuvent aussi être exclues des nouvelles sauvegardes par l'API (`GET /api/getBackupTables`,
+`POST /api/setExcludedBackupTable`). Une table exclue est réellement absente du fichier : sans la table des lectures, la
+sauvegarde ne contient aucun historique.
 
 ## Restaurer une sauvegarde
 
@@ -131,6 +134,9 @@ sauvegardes du conteneur, puis restaurez-le depuis la liste :
 docker cp "backup_2026-12-01 03-00-00.json" "jellystics:/app/data/backups/"
 ```
 
+Le fichier doit être lisible par l'utilisateur du conteneur (uid `10001`) : faites un `chmod 644` avant la copie si
+nécessaire.
+
 ### Actualiser la page
 **Réglages → Sauvegardes** : le fichier apparaît dans la liste.
 
@@ -138,10 +144,10 @@ docker cp "backup_2026-12-01 03-00-00.json" "jellystics:/app/data/backups/"
 **⋮** → **Restaurer**, comme ci-dessus.
 :::
 
-::: note Téléverser une sauvegarde
-**Téléverser une sauvegarde** accepte les fichiers `.json` et les range dans `/app/data/imports`, pas dans la liste des
-sauvegardes. Dans cette version, un fichier téléversé n'apparaît pas dans la liste : utilisez la méthode `docker cp`
-ci-dessus pour le restaurer.
+::: tip Ou téléversez-le
+**Téléverser une sauvegarde** dans **Réglages → Sauvegardes** accepte un fichier `.json` : il apparaît dans la liste, prêt
+à être restauré, téléchargé ou supprimé. Les fichiers téléversés sont conservés dans `/app/data/imports`, n’écrasent jamais
+un fichier du même nom et ne comptent pas dans les 5 sauvegardes les plus récentes.
 :::
 
 ### Venir de Jellystat

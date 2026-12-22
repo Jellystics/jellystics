@@ -63,14 +63,10 @@ la part du temps de lecture enregistrée par le **Plugin Jellystics**, le **Suiv
 *Les bibliothèques et utilisateurs non suivis sont ignorés par le suivi d'activité.* Un interrupteur par bibliothèque
 et par utilisateur.
 
-- Désactiver un **utilisateur** empêche le suivi intégré d'enregistrer ses lectures à partir de ce moment. Une lecture
-  en cours est abandonnée. Les lectures passées restent dans l'historique.
-- Les interrupteurs s'appliquent au suivi intégré. Les lectures enregistrées par le plugin ne sont pas filtrées par eux.
-
-::: note
-Dans cette version, les interrupteurs des bibliothèques sont enregistrés, mais le suivi ne filtre pas encore les
-lectures en fonction d'eux.
-:::
+- Désactiver un **utilisateur** ou une **bibliothèque** empêche d'enregistrer leurs lectures à partir de ce moment,
+  quelle qu'en soit la source : le suivi intégré, le plugin Jellystics, la synchronisation Playback Reporting ou un
+  import TSV. Une lecture en cours est abandonnée.
+- Les lectures passées restent dans l'historique, et la restauration d'une sauvegarde rend tout ce qu'elle contient.
 
 ### Fuseau horaire
 
@@ -87,7 +83,8 @@ Reporting et suivez la sortie. Voir [les tâches](/docs/administration/tasks).
 Créez, téléchargez, restaurez et supprimez des sauvegardes. Voir
 [sauvegarde et restauration](/docs/administration/backup-restore).
 
-La section comporte aussi une carte **Conservation des journaux** qui enregistre un nombre de jours (30 par défaut).
+La section comporte aussi une carte **Conservation des journaux** : les entrées du journal des tâches plus anciennes que
+ce nombre de jours (30 par défaut) sont supprimées, une fois par jour et au démarrage.
 
 ## Journaux
 
@@ -112,7 +109,8 @@ Les notifications de lecture sur votre téléphone, via l'application installée
 ![Réglages, À propos](shot:settings-about "Version installée, dernière version et liens.")
 
 **Version installée**, **Dernière version** (lue dans les tags GitHub du projet à l'ouverture de la page), et un badge
-**À jour** ou **Mise à jour disponible** avec **Télécharger la mise à jour** (les notes de version).
+**À jour** ou **Mise à jour disponible** avec **Télécharger la mise à jour** (les notes de version), ou **Impossible de
+vérifier les mises à jour** quand GitHub est injoignable.
 **Rechercher des mises à jour** relance la vérification. **Dépôt GitHub** et **Ouvrir un ticket** ouvrent le projet.
 Pour mettre à jour, voir [mettre à jour Jellystics](/docs/getting-started/update).
 

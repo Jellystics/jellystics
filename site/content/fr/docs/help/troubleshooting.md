@@ -92,6 +92,14 @@ docker exec jellystics wget -qO- http://jellyfin:8096/System/Info/Public
 **Cause.** Jellyfin a refusé les identifiants. **Solution.** Connectez-vous à l'application web de Jellyfin avec les
 mêmes pour vérifier.
 
+### *Trop de tentatives échouées* (`429`)
+
+**Cause.** Trop de mauvais mots de passe en 5 minutes, depuis votre adresse ou pour votre nom d'utilisateur. Derrière un
+reverse proxy non déclaré, tout le monde compte comme une seule adresse.
+
+**Solution.** Attendez 5 minutes. Derrière un proxy, définissez
+[`JELLYSTICS_TRUSTED_PROXIES`](/docs/administration/reverse-proxy#declarer-votre-proxy-a-jellystics).
+
 ### *Accès administrateur requis*
 
 **Cause.** Seuls les administrateurs Jellyfin peuvent utiliser le tableau de bord. **Solution.** Utilisez un compte
@@ -175,17 +183,9 @@ films, séries et musique sont synchronisées.
 <kbd>Ctrl</kbd> <kbd>K</kbd> → **Synchroniser**. La sortie de la tâche indique
 *Skipping library … (type "…" not tracked)* pour les autres types.
 
-### La synchronisation nocturne ne tourne jamais
+### *Une autre tâche est déjà en cours*
 
-**Cause.** Sur une nouvelle installation, les planifications ne sont actives qu'une fois qu'un réglage de tâche a été
-enregistré.
-
-**Solution.** **Réglages → Tâches → Full Jellyfin Sync → Enregistrer**. Le journal indique alors
-`[scheduler] scheduled "Full Jellyfin Sync" with expression "0 0 * * *"`.
-
-### Une tâche ne fait rien quand je clique sur Exécuter
-
-**Cause.** Une autre tâche tourne : Jellystics les exécute une à la fois et ignore les autres.
+**Cause.** Jellystics exécute une tâche à la fois et refuse un lancement manuel tant qu'une autre tourne.
 
 **Solution.** Attendez que le badge **En cours** disparaisse, puis relancez-la.
 
@@ -262,13 +262,6 @@ carte), généralement une IP d'un réseau Docker détectée automatiquement.
 **Cause.** Le reverse proxy limite la taille des requêtes (1 Mo par défaut dans nginx).
 
 **Solution.** Augmentez `client_max_body_size`. Voir [reverse proxy](/docs/administration/reverse-proxy).
-
-### Une sauvegarde téléversée n'apparaît pas dans la liste
-
-**Cause.** Dans cette version, **Téléverser une sauvegarde** range le fichier en dehors de la liste.
-
-**Solution.** Copiez-le dans le dossier des sauvegardes : `docker cp "my-backup.json" "jellystics:/app/data/backups/"`,
-actualisez, puis **Restaurer**. Voir [sauvegarde et restauration](/docs/administration/backup-restore).
 
 ### D'anciennes sauvegardes ont disparu
 

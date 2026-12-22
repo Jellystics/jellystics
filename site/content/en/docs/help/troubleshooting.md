@@ -91,6 +91,14 @@ docker exec jellystics wget -qO- http://jellyfin:8096/System/Info/Public
 
 **Cause.** Jellyfin refused the credentials. **Fix.** Sign in to the Jellyfin web app with the same ones to check.
 
+### *Too many failed attempts* (`429`)
+
+**Cause.** Too many wrong passwords in 5 minutes, from your address or for your user name. Behind a reverse proxy that
+is not declared, everybody counts as one address.
+
+**Fix.** Wait 5 minutes. Behind a proxy, set
+[`JELLYSTICS_TRUSTED_PROXIES`](/docs/administration/reverse-proxy#tell-jellystics-about-your-proxy).
+
 ### *Administrator access required*
 
 **Cause.** Only Jellyfin administrators can use the dashboard. **Fix.** Use an administrator account. Other users
@@ -171,16 +179,9 @@ shows and music are synced.
 **Fix.** Run it now: **Settings → Tasks → Full Jellyfin Sync → Run**, or <kbd>Ctrl</kbd> <kbd>K</kbd> → **Sync**. The
 task output says *Skipping library … (type "…" not tracked)* for the other types.
 
-### The nightly sync never runs
+### *Another task is already running*
 
-**Cause.** On a new installation, the schedules are only active once a task setting has been saved.
-
-**Fix.** **Settings → Tasks → Full Jellyfin Sync → Save**. The log then says
-`[scheduler] scheduled "Full Jellyfin Sync" with expression "0 0 * * *"`.
-
-### A task does nothing when I click Run
-
-**Cause.** Another task is running: Jellystics runs one at a time and skips the others.
+**Cause.** Jellystics runs one task at a time and refuses a manual run while another one is in progress.
 
 **Fix.** Wait for the **Running** badge to disappear, then run it again.
 
@@ -256,13 +257,6 @@ usually an auto-detected IP of a Docker network.
 **Cause.** The reverse proxy limits the request size (1 MB by default in nginx).
 
 **Fix.** Raise `client_max_body_size`. See [reverse proxy](/docs/administration/reverse-proxy).
-
-### An uploaded backup does not appear in the list
-
-**Cause.** In this version, **Upload a backup** stores the file outside the list.
-
-**Fix.** Copy it into the backups folder: `docker cp "my-backup.json" "jellystics:/app/data/backups/"`, refresh, then
-**Restore**. See [backup and restore](/docs/administration/backup-restore).
 
 ### Old backups disappeared
 

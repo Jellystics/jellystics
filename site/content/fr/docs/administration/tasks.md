@@ -15,7 +15,7 @@ Les noms des tâches restent en anglais dans l'interface.
 | Tâche | Ce qu'elle fait | Planification par défaut |
 |---|---|---|
 | **Full Jellyfin Sync** | Lit tous les utilisateurs, bibliothèques, films, séries, saisons, épisodes, albums et pistes de Jellyfin. Marque comme archivé ce qui a été supprimé de Jellyfin. L'exécution planifiée rafraîchit ensuite le cache de géolocalisation IP. | Chaque jour à minuit (`0 0 * * *`). Toujours active. |
-| **Recently Added Sync** | Lit les utilisateurs, les bibliothèques et les **100 derniers contenus** de chaque bibliothèque. Rapide : utilisez-la pour voir rapidement les nouveaux titres. | Toutes les heures (`0 * * * *`), **désactivée** tant que vous ne l'activez pas. |
+| **Recently Added Sync** | Lit les utilisateurs, les bibliothèques et les **200 contenus les plus récents de chaque type** dans chaque bibliothèque. Rapide : utilisez-la pour voir rapidement les nouveaux titres. | Toutes les heures (`0 * * * *`), **désactivée** tant que vous ne l'activez pas. |
 | **Backup** | Écrit un fichier de sauvegarde. Voir [sauvegarde et restauration](/docs/administration/backup-restore). | Chaque jour à 3 h (`0 3 * * *`), **désactivée** tant que vous ne l'activez pas. |
 | **Jellyfin Playback Reporting Plugin Sync** | Importe l'historique du plugin officiel Playback Reporting via l'API Jellyfin. Ignorée quand le plugin Jellystics est détecté (le plugin importe lui-même cet historique). | Chaque jour à 4 h (`0 4 * * *`), **désactivée** tant que vous ne l'activez pas. |
 
@@ -61,10 +61,10 @@ La carte **Sortie des tâches**, en bas, affiche en direct ce que fait la tâche
 Vous pouvez aussi lancer une **Full Jellyfin Sync** depuis n'importe où avec <kbd>Ctrl</kbd> <kbd>K</kbd> →
 **Synchroniser**.
 
-::: warning Une tâche à la fois
-Jellystics exécute une seule tâche à la fois. Une tâche lancée pendant qu'une autre tourne est ignorée sans message :
-attendez que le badge **En cours** disparaisse, puis relancez-la. Le badge s'affiche sur toutes les tâches tant que
-l'une d'elles tourne.
+::: note Une tâche à la fois
+Jellystics exécute une seule tâche à la fois. **Exécuter** est refusé tant qu'une autre tâche tourne (*Une autre tâche
+est déjà en cours*) : réessayez quand le badge **En cours** a disparu. Une tâche planifiée qui arrive à échéance entre-temps
+attend son tour. Le badge s'affiche sur toutes les tâches tant que l'une d'elles tourne.
 :::
 
 ## Planifier une tâche
@@ -90,14 +90,8 @@ serveur (`TZ`).
 Cliquez sur **Enregistrer**. *Planification enregistrée* le confirme, et le planificateur se recharge aussitôt.
 :::
 
-::: warning Nouvelle installation : enregistrez une fois la synchronisation complète
-Sur une installation toute neuve, la **Full Jellyfin Sync** nocturne n'est planifiée qu'une fois qu'un réglage de tâche
-a été enregistré. Ouvrez **Réglages → Tâches** et cliquez sur **Enregistrer** sur la **Full Jellyfin Sync** (la valeur
-par défaut `0 0 * * *` convient).
-:::
-
-Une expression invalide est refusée par le formulaire (`5 champs attendus, ex. 0 * * * *`). Une expression que le
-planificateur ne sait pas lire est ignorée, et le journal du conteneur indique `invalid cron expression`.
+Une expression invalide est refusée : par le formulaire quand elle n’a pas cinq champs, et par le serveur quand une
+valeur est hors limites.
 
 ## Importer un fichier Playback Reporting
 

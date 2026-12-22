@@ -12,7 +12,7 @@ Tasks keep the Jellystics catalog in step with Jellyfin and make backups. Open *
 | Task | What it does | Default schedule |
 |---|---|---|
 | **Full Jellyfin Sync** | Reads every user, library, movie, series, season, episode, album and track from Jellyfin. Marks what was removed from Jellyfin as archived. The scheduled run then refreshes the IP geolocation cache. | Every day at midnight (`0 0 * * *`). Always on. |
-| **Recently Added Sync** | Reads users, libraries and the **100 latest items** of each library. Fast: use it to see new titles quickly. | Every hour (`0 * * * *`), **off** until you switch it on. |
+| **Recently Added Sync** | Reads users, libraries and the **200 newest items of each type** in each library. Fast: use it to see new titles quickly. | Every hour (`0 * * * *`), **off** until you switch it on. |
 | **Backup** | Writes a backup file. See [backup and restore](/docs/administration/backup-restore). | Every day at 3:00 (`0 3 * * *`), **off** until you switch it on. |
 | **Jellyfin Playback Reporting Plugin Sync** | Imports the history of the official Playback Reporting plugin through the Jellyfin API. Skipped when the Jellystics plugin is detected (the plugin imports that history itself). | Every day at 4:00 (`0 4 * * *`), **off** until you switch it on. |
 
@@ -55,9 +55,10 @@ When it ends, the line shows **Last run** with the date. A failed run appears in
 
 You can also start a **Full Jellyfin Sync** from anywhere with <kbd>Ctrl</kbd> <kbd>K</kbd> → **Sync**.
 
-::: warning One task at a time
-Jellystics runs one task at a time. A task started while another one is running is silently skipped: wait for the
-**Running** badge to go away, then run it again. The badge shows on every task while one of them runs.
+::: note One task at a time
+Jellystics runs one task at a time. **Run** is refused while another task runs (*Another task is already running*): try
+again when the **Running** badge is gone. A scheduled task that falls due meanwhile waits for its turn. The badge shows
+on every task while one of them runs.
 :::
 
 ## Schedule a task
@@ -82,13 +83,8 @@ For **Recently Added Sync**, **Backup** and **Jellyfin Playback Reporting Plugin
 Click **Save**. *Schedule saved* confirms it, and the scheduler reloads at once.
 :::
 
-::: warning New installation: save the full sync once
-On a brand-new installation, the nightly **Full Jellyfin Sync** is only scheduled once a task setting has been
-saved. Open **Settings → Tasks** and click **Save** on the **Full Jellyfin Sync** (the default `0 0 * * *` is fine).
-:::
-
-An invalid expression is refused by the form (`Expected 5 fields, e.g. 0 * * * *`). An expression the scheduler
-cannot read is ignored, and the container log says `invalid cron expression`.
+An invalid expression is refused: by the form when it does not have five fields (`Expected 5 fields, e.g. 0 * * * *`),
+and by the server when a value is out of range.
 
 ## Import a Playback Reporting file
 

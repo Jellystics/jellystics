@@ -9,7 +9,8 @@ segundo para ver los detalles.
 
 ## Registro de tareas
 
-**Ajustes → Registros** muestra las 50 entradas más recientes.
+**Ajustes → Registros** muestra las 50 entradas más recientes. Las entradas más antiguas que la retención de registros
+(30 días por defecto, definida en **Ajustes → Copias**) se borran una vez al día.
 
 ![Ajustes, registros](shot:settings-logs "El registro de tareas con su filtro de nivel y su búsqueda.")
 

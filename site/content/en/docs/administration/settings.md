@@ -59,13 +59,10 @@ track, playback details, transcode details). See [collected data](/docs/plugin/c
 
 *Untracked libraries and users are ignored by the activity tracker.* One switch per library and per user.
 
-- Switching a **user** off stops the built-in tracker from recording their plays from then on. A play in progress
-  is dropped. Past plays stay in the history.
-- The switches apply to the built-in tracker. Plays recorded by the plugin are not filtered by them.
-
-::: note
-In this version, the library switches are saved but the tracker does not filter plays on them.
-:::
+- Switching a **user** or a **library** off stops their plays from being recorded from then on, whatever records them:
+  the built-in tracker, the Jellystics plugin, the Playback Reporting sync or a TSV import. A play in progress is
+  dropped.
+- Past plays stay in the history, and restoring a backup brings back everything it holds.
 
 ### Timezone
 
@@ -81,7 +78,8 @@ See [tasks](/docs/administration/tasks).
 
 Create, download, restore and delete backups. See [backup and restore](/docs/administration/backup-restore).
 
-The section also has a **Log retention** card that stores a number of days (30 by default).
+The section also has a **Log retention** card: task log entries older than that number of days (30 by default) are
+deleted, once a day and at start-up.
 
 ## Logs
 
@@ -105,8 +103,8 @@ Playback notifications on your phone, through the installed app. See
 ![Settings, about](shot:settings-about "Installed and latest version, and links.")
 
 **Installed version**, **Latest version** (read from the GitHub tags of the project when the page opens), and a badge
-**Up to date** or **Update available** with **Download the update** (the release notes). **Check for updates** asks
-again. **GitHub repository** and **Open an issue** open the project. To update, see
+**Up to date** or **Update available** with **Download the update** (the release notes), or **Could not check for
+updates** when GitHub cannot be reached. **Check for updates** asks again. **GitHub repository** and **Open an issue** open the project. To update, see
 [update Jellystics](/docs/getting-started/update).
 
 ## Next steps

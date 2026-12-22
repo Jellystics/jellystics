@@ -9,7 +9,7 @@ not. This page shows the two ways to protect it:
 | | Jellystics backup (JSON) | Database dump (`pg_dump`) |
 |---|---|---|
 | Made from | **Settings → Backup**, or the **Backup** task | A command on the host |
-| Contains | Libraries, titles, seasons, episodes, users, **every play**, Playback Reporting rows not imported yet | **Everything**: plays, catalog, settings, API keys, webhooks, schedules, sessions |
+| Contains | Libraries, titles, seasons, episodes, music, users, **every play**, plugin events, Playback Reporting rows not imported yet | **Everything**: plays, catalog, settings, API keys, webhooks, schedules, sessions |
 | Restores into | Any Jellystics, even one that already has data (merge) | An empty database (replace) |
 | Also reads | Old Jellystics backups and **Jellystat** backups | — |
 | Best for | Regular automatic backups, merging histories, coming from Jellystat | Moving to a new server, disaster recovery |
@@ -81,9 +81,13 @@ A backup holds the complete viewing history of every user of your server. Store 
 
 ### What a backup does not contain
 
-The settings (Jellyfin URL and API key, untracked users), the task schedules, the API keys, the webhooks, the push
-subscriptions, the dashboard sessions and the music tracks and artists. After restoring into a new installation,
-set these again and run a **Full Jellyfin Sync**: the catalog, including music, comes back from Jellyfin.
+The settings (Jellyfin URL and API key, untracked users and libraries), the task schedules, the API keys, the webhooks,
+the push subscriptions and the dashboard sessions. After restoring into a new installation, set these again and run a
+**Full Jellyfin Sync**.
+
+Tables can also be left out of new backups through the API (`GET /api/getBackupTables`,
+`POST /api/setExcludedBackupTable`). An excluded table is really missing from the file: without the plays table, the
+backup holds no history.
 
 ## Restore a backup
 
@@ -124,6 +128,8 @@ container, then restore it from the list:
 docker cp "backup_2026-12-01 03-00-00.json" "jellystics:/app/data/backups/"
 ```
 
+The file must be readable by the container's user (uid `10001`): `chmod 644` it before copying if needed.
+
 ### Refresh the page
 **Settings → Backup**: the file appears in the list.
 
@@ -131,9 +137,10 @@ docker cp "backup_2026-12-01 03-00-00.json" "jellystics:/app/data/backups/"
 **⋮** → **Restore**, as above.
 :::
 
-::: note Upload a backup
-**Upload a backup** accepts `.json` files and stores them in `/app/data/imports`, not in the backups list. In this
-version an uploaded file does not show up in the list: use the `docker cp` method above to restore it.
+::: tip Or upload it
+**Upload a backup** in **Settings → Backup** accepts a `.json` file: it appears in the list, ready to restore, download
+or delete. Uploaded files are kept in `/app/data/imports`, never overwrite a file of the same name, and do not count in
+the 5 most recent backups.
 :::
 
 ### Coming from Jellystat

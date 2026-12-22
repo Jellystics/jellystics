@@ -9,7 +9,8 @@ second for details.
 
 ## Task log
 
-**Settings → Logs** lists the 50 most recent entries.
+**Settings → Logs** lists the 50 most recent entries. Entries older than the log retention (30 days by default, set in
+**Settings → Backup**) are deleted once a day.
 
 ![Settings, logs](shot:settings-logs "The task log with its level filter and search.")
 

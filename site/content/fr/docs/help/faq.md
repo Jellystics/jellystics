@@ -52,8 +52,8 @@ Il n'y a aucune télémétrie.
 
 ### Puis-je arrêter de suivre une personne ?
 
-Oui : désactivez-la dans **Réglages → Configuration → Suivi**. Le suivi intégré cesse d'enregistrer ses lectures. Ses
-lectures passées restent dans l'historique.
+Oui : désactivez-la dans **Réglages → Configuration → Suivi**. Ses lectures ne sont plus enregistrées, qu'elles viennent
+du suivi, du plugin ou d'un import. Ses lectures passées restent dans l'historique.
 
 ## Chiffres
 

@@ -9,7 +9,8 @@ premier et passez au second pour les détails.
 
 ## Journal des tâches
 
-**Réglages → Journaux** liste les 50 entrées les plus récentes.
+**Réglages → Journaux** liste les 50 entrées les plus récentes. Les entrées plus anciennes que la conservation des
+journaux (30 jours par défaut, réglée dans **Réglages → Sauvegardes**) sont supprimées une fois par jour.
 
 ![Réglages, journaux](shot:settings-logs "Le journal des tâches avec son filtre de niveau et sa recherche.")
 

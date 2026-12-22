@@ -150,12 +150,12 @@ All need a **session**.
 
 | Group | Routes |
 |---|---|
-| Configuration | `GET /api/getconfig`, `POST /api/setconfig`, `GET /api/TrackedLibraries`, `POST /api/setExcludedLibraries`, `GET /api/UntrackedUsers`, `POST /api/setUntrackedUsers`, `GET /api/CheckForUpdates` |
+| Configuration | `GET /api/getconfig`, `POST /api/setconfig`, `GET /api/TrackedLibraries`, `POST /api/setExcludedLibraries`, `GET /api/UntrackedUsers`, `POST /api/setUntrackedUsers`, `GET /api/CheckForUpdates` (`check_failed: true` when GitHub cannot be reached) |
 | API keys | `GET /api/keys`, `POST /api/keys` (`{"name":…}`), `DELETE /api/keys` (`{"key":…}`) |
-| Tasks | `GET /api/getTasks`, `POST /api/runTask/:name` (task name, e.g. `Full%20Jellyfin%20Sync`), `GET /api/getTaskSettings`, `POST /api/setTaskSettings` (`taskname`, `cronExpression`, `enabled`) |
-| Sync | `POST /sync/full`, `POST /sync/libraries`, `POST /sync/users`, `GET /sync/status`, `POST /sync/fetchItem`, `POST /sync/importPlaybackBackup` (multipart `file`, Playback Reporting TSV) |
+| Tasks | `GET /api/getTasks`, `POST /api/runTask/:name` (task name, e.g. `Full%20Jellyfin%20Sync`), `GET /api/getTaskSettings`, `POST /api/setTaskSettings` (`taskname`, `cronExpression`, `enabled`) (`409` while a task runs or waits) |
+| Sync | `POST /sync/full`, `POST /sync/libraries`, `POST /sync/users`, `GET /sync/status`, `POST /sync/fetchItem`, `POST /sync/importPlaybackBackup` (multipart `file`, Playback Reporting TSV) (`full` and `libraries` answer `409` while a task runs or waits) |
 | Plugin (admin) | `GET /api/plugin/status`, `POST /api/plugin/push-history`, `GET /api/plugin/push-history/status`, `POST /api/plugin/resync` |
-| Backups | `GET /backup/files`, `GET /backup/files/:name` (download), `GET /backup/beginBackup` (create), `GET /backup/restore/:filename`, `POST /backup/upload` (multipart `file`), `DELETE /backup/files/:name` |
+| Backups | `GET /backup/files`, `GET /backup/files/:name` (download), `GET /backup/beginBackup` (create), `GET /backup/restore/:filename`, `POST /backup/upload` (multipart `file`), `DELETE /backup/files/:name`, `GET /api/getBackupTables`, `POST /api/setExcludedBackupTable` (`{"table": …}`, toggles it) |
 | Data | `POST /api/deletePlaybackActivity` (`{"ids":[…]}`), `DELETE /api/item/purge`, `DELETE /api/library/purge`, `DELETE /api/libraryItems/purge` (`{"id":…,"withActivity":true}`) |
 | Webhooks | `GET /webhooks/`, `POST /webhooks/`, `GET /webhooks/:id`, `PUT /webhooks/:id`, `DELETE /webhooks/:id`, `POST /webhooks/:id/test`, `GET /webhooks/event-status`, `POST /webhooks/toggle-event/:eventType` |
 | Push | `GET /push/vapid-key`, `POST /push/subscribe`, `DELETE /push/subscribe`, `POST /push/test` |

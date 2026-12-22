@@ -21,7 +21,7 @@ procede de Jellystics instalado en tu pantalla de inicio.
   reproducción.
 - Al tocar una notificación se abre la página **En directo**.
 - Solo **películas y episodios**: ni música ni tráileres.
-- **Nunca recibes avisos de tus propias reproducciones**, y los usuarios no seguidos no envían nada.
+- **Nunca recibes avisos de tus propias reproducciones**, y los usuarios y bibliotecas no seguidos no envían nada.
 - Las notificaciones se redactan en el idioma que tenía la aplicación cuando las activaste (inglés, francés o
   español).
 

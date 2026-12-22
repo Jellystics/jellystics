@@ -13,7 +13,7 @@ Tareas**.
 | Tarea | Qué hace | Programación por defecto |
 |---|---|---|
 | **Full Jellyfin Sync** | Lee de Jellyfin todos los usuarios, bibliotecas, películas, series, temporadas, episodios, álbumes y pistas. Marca como archivado lo que se eliminó de Jellyfin. Después, la ejecución programada actualiza la caché de geolocalización por IP. | Todos los días a medianoche (`0 0 * * *`). Siempre activa. |
-| **Recently Added Sync** | Lee los usuarios, las bibliotecas y los **100 últimos elementos** de cada biblioteca. Rápida: úsala para ver enseguida los títulos nuevos. | Cada hora (`0 * * * *`), **desactivada** hasta que la actives. |
+| **Recently Added Sync** | Lee los usuarios, las bibliotecas y los **200 elementos más recientes de cada tipo** de cada biblioteca. Rápida: úsala para ver enseguida los títulos nuevos. | Cada hora (`0 * * * *`), **desactivada** hasta que la actives. |
 | **Backup** | Escribe un archivo de copia de seguridad. Consulta [copia de seguridad y restauración](/docs/administration/backup-restore). | Todos los días a las 3:00 (`0 3 * * *`), **desactivada** hasta que la actives. |
 | **Jellyfin Playback Reporting Plugin Sync** | Importa el historial del plugin oficial Playback Reporting a través de la API de Jellyfin. Se omite cuando se detecta el plugin Jellystics (el plugin importa ese historial por sí mismo). | Todos los días a las 4:00 (`0 4 * * *`), **desactivada** hasta que la actives. |
 
@@ -59,10 +59,10 @@ Cuando termina, la línea muestra **Última ejecución** con la fecha. Una ejecu
 También puedes lanzar una **Full Jellyfin Sync** desde cualquier página con <kbd>Ctrl</kbd> <kbd>K</kbd> →
 **Sincronizar**.
 
-::: warning Una tarea cada vez
-Jellystics ejecuta una sola tarea a la vez. Una tarea lanzada mientras otra está en curso se omite sin aviso: espera a
-que desaparezca la etiqueta **En curso** y vuelve a lanzarla. La etiqueta aparece en todas las tareas mientras una de
-ellas se ejecuta.
+::: note Una tarea cada vez
+Jellystics ejecuta una sola tarea a la vez. **Ejecutar** se rechaza mientras otra tarea está en curso (*Ya hay otra
+tarea en curso*): vuelve a intentarlo cuando desaparezca la etiqueta **En curso**. Una tarea programada que toca
+mientras tanto espera su turno. La etiqueta aparece en todas las tareas mientras una de ellas se ejecuta.
 :::
 
 ## Programar una tarea
@@ -88,14 +88,8 @@ horas están en la zona horaria del servidor (`TZ`).
 Haz clic en **Guardar**. *Programación guardada* lo confirma, y el programador se recarga al momento.
 :::
 
-::: warning Instalación nueva: guarda una vez la sincronización completa
-En una instalación totalmente nueva, la **Full Jellyfin Sync** nocturna solo queda programada cuando se ha guardado
-algún ajuste de tarea. Abre **Ajustes → Tareas** y haz clic en **Guardar** en la **Full Jellyfin Sync** (el valor por
-defecto `0 0 * * *` sirve).
-:::
-
-El formulario rechaza una expresión no válida (`Se esperan 5 campos, p. ej. 0 * * * *`). Una expresión que el
-programador no puede leer se ignora, y el registro del contenedor indica `invalid cron expression`.
+Una expresión no válida se rechaza: en el formulario cuando no tiene cinco campos (`Se esperan 5 campos, p. ej. 0 * * * *`),
+y en el servidor cuando un valor está fuera de rango.
 
 ## Importar un archivo de Playback Reporting
 

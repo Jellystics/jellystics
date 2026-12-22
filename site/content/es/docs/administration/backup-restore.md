@@ -9,7 +9,7 @@ las reproducciones no. Esta página muestra las dos formas de protegerlo:
 | | Copia de Jellystics (JSON) | Volcado de la base de datos (`pg_dump`) |
 |---|---|---|
 | Se hace desde | **Ajustes → Copias**, o la tarea **Backup** | Un comando en el host |
-| Contiene | Bibliotecas, títulos, temporadas, episodios, usuarios, **todas las reproducciones**, filas de Playback Reporting aún no importadas | **Todo**: reproducciones, catálogo, ajustes, claves API, webhooks, programaciones, sesiones |
+| Contiene | Bibliotecas, títulos, temporadas, episodios, música, usuarios, **todas las reproducciones**, eventos del plugin, filas de Playback Reporting aún no importadas | **Todo**: reproducciones, catálogo, ajustes, claves API, webhooks, programaciones, sesiones |
 | Se restaura en | Cualquier Jellystics, aunque ya tenga datos (fusión) | Una base de datos vacía (sustitución) |
 | También lee | Copias antiguas de Jellystics y copias de **Jellystat** | — |
 | Ideal para | Copias automáticas periódicas, fusionar historiales, venir de Jellystat | Migrar a un servidor nuevo, recuperación ante desastres |
@@ -84,10 +84,13 @@ personales.
 
 ### Lo que no contiene una copia
 
-Los ajustes (URL y clave API de Jellyfin, usuarios sin seguimiento), las programaciones de las tareas, las claves API,
-los webhooks, las suscripciones push, las sesiones del panel y las pistas y artistas de música. Tras restaurar en una
-instalación nueva, vuelve a configurarlos y lanza una **Full Jellyfin Sync**: el catálogo, música incluida, vuelve
-desde Jellyfin.
+Los ajustes (URL y clave API de Jellyfin, usuarios y bibliotecas sin seguimiento), las programaciones de las tareas, las
+claves API, los webhooks, las suscripciones push y las sesiones del panel. Tras restaurar en una instalación nueva,
+vuelve a configurarlos y lanza una **Full Jellyfin Sync**.
+
+También se pueden excluir tablas de las copias nuevas desde la API (`GET /api/getBackupTables`,
+`POST /api/setExcludedBackupTable`). Una tabla excluida falta de verdad en el archivo: sin la tabla de reproducciones, la
+copia no contiene historial.
 
 ## Restaurar una copia
 
@@ -130,6 +133,8 @@ contenedor y restáuralo desde la lista:
 docker cp "backup_2026-12-01 03-00-00.json" "jellystics:/app/data/backups/"
 ```
 
+El usuario del contenedor (uid `10001`) debe poder leer el archivo: haz un `chmod 644` antes de copiarlo si hace falta.
+
 ### Recarga la página
 **Ajustes → Copias**: el archivo aparece en la lista.
 
@@ -137,9 +142,10 @@ docker cp "backup_2026-12-01 03-00-00.json" "jellystics:/app/data/backups/"
 **⋮** → **Restaurar**, como antes.
 :::
 
-::: note Subir una copia
-**Subir una copia** acepta archivos `.json` y los guarda en `/app/data/imports`, no en la lista de copias. En esta
-versión, un archivo subido no aparece en la lista: usa el método `docker cp` anterior para restaurarlo.
+::: tip O súbelo
+**Subir una copia** en **Ajustes → Copias** acepta un archivo `.json`: aparece en la lista, listo para restaurar, descargar
+o borrar. Los archivos subidos se guardan en `/app/data/imports`, nunca sobrescriben un archivo con el mismo nombre y no
+cuentan entre las 5 copias más recientes.
 :::
 
 ### Si vienes de Jellystat

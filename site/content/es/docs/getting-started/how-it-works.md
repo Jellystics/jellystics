@@ -56,8 +56,8 @@ series y temporadas, y los elementos que nunca se han visto:
 
 - **Full Jellyfin Sync**: todas las bibliotecas, elementos, temporadas, episodios, pistas y usuarios. Está pensada para
   ejecutarse cada noche (consulta [Tareas](/docs/administration/tasks)).
-- **Recently Added Sync**: solo los últimos elementos de cada biblioteca. Desactivada por defecto; actívala para ver
-  los elementos nuevos en menos de una hora.
+- **Recently Added Sync**: solo los elementos más recientes de cada tipo en cada biblioteca. Desactivada por defecto;
+  actívala para ver los elementos nuevos en menos de una hora.
 
 ::: note
 Un usuario existe en Jellystics después de una sincronización completa. Ejecútala una vez justo después de instalar, y
