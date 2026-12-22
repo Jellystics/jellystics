@@ -152,6 +152,9 @@ func RunBackupTask(ctx context.Context, repos *repository.Container) error {
 	return runBackupTask(ctx, repos)
 }
 
+// maxTSVLine bounds one line of an imported Playback Reporting file.
+const maxTSVLine = 8 << 20
+
 // POST /sync/importPlaybackBackup
 func (h *TasksApiHandler) ImportBackup(c *gin.Context) {
 	file, err := c.FormFile("file")
@@ -168,6 +171,7 @@ func (h *TasksApiHandler) ImportBackup(c *gin.Context) {
 	defer f.Close()
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(nil, maxTSVLine)
 	var activities []models.JFPlaybackActivity
 	lineNum := 0
 	imported, skipped, excluded := 0, 0, 0
@@ -222,8 +226,24 @@ func (h *TasksApiHandler) ImportBackup(c *gin.Context) {
 			Source:               "import",
 			DurationRepaired:     repaired,
 		}
+		// The file says what was played even when the catalog no longer does:
+		// BackfillTracking would otherwise call any unknown item a movie.
+		if itemType := strings.TrimSpace(parts[3]); itemType != "" {
+			mediaType := "Other" // kept, but not counted
+			switch itemType {
+			case "Movie", "Episode", "Audio":
+				mediaType = itemType
+			}
+			activity.MediaType = &mediaType
+		}
 		activities = append(activities, activity)
 		imported++
+	}
+
+	// Nothing is imported from a file that could not be read to its end.
+	if err := scanner.Err(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("failed to read line %d: %v", lineNum+1, err)})
+		return
 	}
 
 	if len(activities) > 0 {
