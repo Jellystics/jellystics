@@ -38,7 +38,7 @@ Crea `docker-compose.yml` y pega los secretos del paso anterior. La contraseña 
 ```yaml title="docker-compose.yml"
 services:
   jellystics-db:
-    image: postgres:18.1
+    image: postgres:18.7
     container_name: jellystics-db
     restart: unless-stopped
     shm_size: "1gb"
@@ -87,6 +87,12 @@ Qué hace cada parte:
 | `jellystics-backup-data` → `/app/data` | Copias de seguridad (`/app/data/backups`) y archivos subidos para restaurar. |
 | `ports: "3000:3000"` | El panel en el puerto 3000 del host. Cambia el número de la izquierda para usar otro puerto, por ejemplo `"8080:3000"`. |
 | `healthcheck` + `depends_on` | Jellystics espera a que PostgreSQL acepte conexiones. |
+
+::: note Contenedor sin privilegios
+Jellystics se ejecuta con el uid `10001`. Al arrancar se apropia de `/app/data`, sea un volumen o una carpeta montada.
+Los demás archivos que lee, como los certificados TLS de la base de datos, deben poder leerlos ese usuario. Con `user:`
+o `--user` no cambia nada: el usuario que elijas debe poder escribir en `/app/data`.
+:::
 
 ::: tip Secretos de Docker
 Cualquier variable puede leerse desde un archivo: `FILE__JWT_SECRET: /run/secrets/jwt_secret`. Consulta las

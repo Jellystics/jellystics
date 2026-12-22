@@ -56,6 +56,21 @@ docker image prune
 ```
 :::
 
+## Desde la versión 1.8.0 o anterior
+
+Revisa estos puntos antes de descargar una versión más nueva:
+
+- **El contenedor ya no se ejecuta como root.** Jellystics se ejecuta ahora con el uid `10001` y se apropia de
+  `/app/data` (volumen o carpeta montada) en el primer arranque. Los archivos que lee, como los certificados TLS de la
+  base de datos, deben poder leerlos ese usuario. Un archivo compose con `user:` (o `docker run --user`) no se modifica.
+- **Un `POSTGRES_PASSWORD` vacío** hacía que se usara la base con el nombre de `POSTGRES_USER` (normalmente `postgres`)
+  en lugar de `POSTGRES_DB`. Si tu base de datos no tiene contraseña, define `POSTGRES_DB: postgres`, o Jellystics
+  arrancará con una base vacía.
+- **PostgreSQL 18.7** sustituye a 18.1 en el archivo compose. Es una versión menor: cambia la etiqueta y ejecuta
+  `docker compose up -d`; los datos se conservan.
+- **El `docker-compose.yml` del repositorio** publica ahora PostgreSQL solo en `127.0.0.1`. Cambia esa línea si otra
+  máquina debe llegar a la base de datos.
+
 ## Etiquetas de imagen
 
 | Etiqueta | Contenido | Úsala cuando |
@@ -72,7 +87,7 @@ docker image prune
 Las versiones y sus notas están en [GitHub](https://github.com/Jellystics/Jellystics/releases).
 
 ::: warning No actualices PostgreSQL cambiando su etiqueta
-La imagen `postgres:18.1` es el servidor de la base de datos. Una nueva versión **mayor** de PostgreSQL (19, 20…) no
+La imagen `postgres:18.7` es el servidor de la base de datos. Una nueva versión **mayor** de PostgreSQL (19, 20…) no
 puede leer los archivos de la anterior: cambiar la etiqueta dejaría la base de datos ilegible. Mantén la etiqueta del
 archivo compose salvo que una nota de versión indique lo contrario.
 :::

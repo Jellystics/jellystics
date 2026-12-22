@@ -40,7 +40,7 @@ deux services.
 ```yaml title="docker-compose.yml"
 services:
   jellystics-db:
-    image: postgres:18.1
+    image: postgres:18.7
     container_name: jellystics-db
     restart: unless-stopped
     shm_size: "1gb"
@@ -89,6 +89,12 @@ Le rôle de chaque partie :
 | `jellystics-backup-data` → `/app/data` | Les sauvegardes (`/app/data/backups`) et les fichiers téléversés pour une restauration. |
 | `ports: "3000:3000"` | Le tableau de bord sur le port 3000 de l'hôte. Changez le nombre de gauche pour utiliser un autre port, par exemple `"8080:3000"`. |
 | `healthcheck` + `depends_on` | Jellystics attend que PostgreSQL accepte les connexions. |
+
+::: note Conteneur sans privilèges
+Jellystics s'exécute avec l'uid `10001`. Au démarrage, il s'approprie `/app/data`, que ce soit un volume ou un montage
+de dossier. Les autres fichiers qu'il lit, comme des certificats TLS de base de données, doivent être lisibles par cet
+utilisateur. Avec `user:` ou `--user`, rien n'est modifié : l'utilisateur choisi doit pouvoir écrire dans `/app/data`.
+:::
 
 ::: tip Secrets Docker
 Chaque variable peut aussi être lue depuis un fichier : `FILE__JWT_SECRET: /run/secrets/jwt_secret`. Voir les

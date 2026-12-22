@@ -157,7 +157,7 @@ function searchDialog(L) {
 // ── Landing ───────────────────────────────────────────────────────────────────
 const COMPOSE = `services:
   jellystics-db:
-    image: postgres:18.1
+    image: postgres:18.7
     shm_size: '1gb'
     container_name: jellystics-db
     restart: unless-stopped

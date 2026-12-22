@@ -12,7 +12,9 @@ Jellystics itself.
 |---|---|---|
 | **Docker** with **Docker Compose** v2 | Jellystics is shipped as a Docker image. | Images for `linux/amd64` and `linux/arm64` (Raspberry Pi 4/5, Apple Silicon hosts, ARM NAS). |
 | A **Jellyfin** server | The source of everything. | The plugin needs **Jellyfin 10.11**. Jellystics alone only uses the Jellyfin HTTP API. |
-| **PostgreSQL** | Stores the history and the statistics. | Included in the compose file (`postgres:18.1`); you do not have to install it. You can also use your own server with `DATABASE_URL`. |
+| **PostgreSQL** | Stores the history and the statistics. | Included in the compose file (`postgres:18.7`); you do not have to install it. You can also use your own server with `DATABASE_URL`. |
+
+The Jellystics container runs as an unprivileged user, uid `10001`, which owns `/app/data`.
 
 ## Accounts and keys
 

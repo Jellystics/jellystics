@@ -55,6 +55,21 @@ docker image prune
 ```
 :::
 
+## Coming from 1.8.0 or earlier
+
+Check these points before you pull a newer version:
+
+- **The container no longer runs as root.** Jellystics now runs as uid `10001`, and takes ownership of `/app/data`
+  (volume or bind mount) at the first start. Files it reads, such as database TLS certificates, must be readable by that
+  user. A compose file with `user:` (or `docker run --user`) is left as it is.
+- **An empty `POSTGRES_PASSWORD`** used to make Jellystics use the database named after `POSTGRES_USER` (usually
+  `postgres`) instead of `POSTGRES_DB`. If your database has no password, set `POSTGRES_DB: postgres`, or Jellystics
+  starts on an empty database.
+- **PostgreSQL 18.7** replaces 18.1 in the compose file. It is a minor release: change the tag and run
+  `docker compose up -d`; the data is kept.
+- **The repository's `docker-compose.yml`** now publishes PostgreSQL on `127.0.0.1` only. Change that line if another
+  machine must reach the database.
+
 ## Image tags
 
 | Tag | Content | Use it when |
@@ -71,7 +86,7 @@ docker image prune
 Releases and their notes are on [GitHub](https://github.com/Jellystics/Jellystics/releases).
 
 ::: warning Do not update PostgreSQL by changing its tag
-The `postgres:18.1` image is the database server. A new **major** version of PostgreSQL (19, 20…) cannot read the files
+The `postgres:18.7` image is the database server. A new **major** version of PostgreSQL (19, 20…) cannot read the files
 of the previous one: changing the tag would leave the database unreadable. Keep the tag of the compose file unless a
 release note tells you otherwise.
 :::
