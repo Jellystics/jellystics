@@ -47,8 +47,9 @@ export function WebhooksSection() {
 
   const save = useMutation({
     mutationFn: () => {
-      const body = { name: form.name.trim(), url: form.url.trim(), bot_username: form.bot_username.trim() || 'jellystics_bot', bot_avatar_url: form.bot_avatar_url.trim(), discord_events: form.discord_events, trigger_type: 'discord', enabled: true, method: 'POST' }
-      return editing?.id != null ? apiFetch(`/webhooks/${editing.id}`, { method: 'PUT', body }) : apiFetch('/webhooks/', { method: 'POST', body })
+      const body = { name: form.name.trim(), url: form.url.trim(), bot_username: form.bot_username.trim() || 'jellystics_bot', bot_avatar_url: form.bot_avatar_url.trim(), discord_events: form.discord_events, trigger_type: 'discord', method: 'POST' }
+      // PUT is a partial update: `enabled` is only sent on creation, so an edit keeps the webhook on or off.
+      return editing?.id != null ? apiFetch(`/webhooks/${editing.id}`, { method: 'PUT', body }) : apiFetch('/webhooks/', { method: 'POST', body: { ...body, enabled: true } })
     },
     onSuccess: () => { toast.success(t(editing?.id != null ? 'app.settings.webhooks.updated' : 'app.settings.webhooks.added')); setEditing(null); refresh() },
     onError: (e) => toast.error(errorMessage(e, t('app.settings.saveError'))),

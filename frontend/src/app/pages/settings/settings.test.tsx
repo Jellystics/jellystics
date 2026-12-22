@@ -290,7 +290,7 @@ it('webhooks: validates, creates, toggles, tests and deletes', async () => {
   await userEvent.click(within(dlg).getByRole('checkbox', { name: 'app.settings.webhooks.events.task_start' }))
   await userEvent.click(within(dlg).getByRole('button', { name: 'app.settings.action.create' }))
   await waitFor(() => expect(hit('POST', '/webhooks/')).toHaveLength(1))
-  expect(hit('POST', '/webhooks/')[0].body).toMatchObject({ name: 'New', trigger_type: 'discord', discord_events: ['task_start'] })
+  expect(hit('POST', '/webhooks/')[0].body).toMatchObject({ name: 'New', trigger_type: 'discord', discord_events: ['task_start'], enabled: true })
 
   await userEvent.click(screen.getByRole('switch', { name: 'app.settings.webhooks.enabled' }))
   await waitFor(() => expect(hit('PUT', '/webhooks/7')[0]?.body).toMatchObject({ id: 7, enabled: false }))
@@ -300,6 +300,21 @@ it('webhooks: validates, creates, toggles, tests and deletes', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'app.settings.webhooks.delete' }))
   await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'app.settings.action.delete' }))
   await waitFor(() => expect(hit('DELETE', '/webhooks/7')).toHaveLength(1))
+})
+
+it('webhooks: editing keeps a disabled webhook disabled', async () => {
+  routes = {
+    'GET /webhooks/': () => [{ id: 7, name: 'Ops', url: 'https://discord.com/api/webhooks/1/abc', discord_events: ['task_failed'], enabled: false }],
+    'PUT /webhooks/7': () => ({}),
+  }
+  renderSection('webhooks')
+  await userEvent.click(await screen.findByRole('button', { name: 'app.settings.webhooks.edit' }))
+  await userEvent.type(screen.getByLabelText('app.settings.webhooks.name'), ' 2')
+  await userEvent.click(screen.getByRole('button', { name: 'app.settings.action.save' }))
+  await waitFor(() => expect(hit('PUT', '/webhooks/7')).toHaveLength(1))
+  // The backend merges only the fields sent: without `enabled` the stored state is kept.
+  expect(hit('PUT', '/webhooks/7')[0].body).not.toHaveProperty('enabled')
+  expect(hit('PUT', '/webhooks/7')[0].body).toMatchObject({ name: 'Ops 2' })
 })
 
 it('apikeys: creates a key and shows it once, then deletes', async () => {
