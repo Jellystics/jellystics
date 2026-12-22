@@ -29,9 +29,9 @@ curl -s -H "Authorization: Bearer <key>" http://192.168.1.20:3000/metrics | head
 Vous devez voir des lignes comme :
 
 ```txt
-# HELP jellyfin_total_plays Total number of plays all time
-# TYPE jellyfin_total_plays counter
-jellyfin_total_plays 4507
+# HELP jellystics_views Counted views (>= 30 s watched), all time
+# TYPE jellystics_views gauge
+jellystics_views 4507
 ```
 
 | Réponse | Signification |
@@ -72,13 +72,13 @@ Si Prometheus tourne dans Docker sur le même réseau que Jellystics, la cible e
 ### Recharger Prometheus et vérifier la cible
 
 Rechargez ou redémarrez Prometheus, puis ouvrez **Status → Targets** dans son interface. La cible `jellystics` doit
-être **UP**. Lancez la requête `jellyfin_total_plays` : elle renvoie le nombre de lectures.
+être **UP**. Lancez la requête `jellystics_views` : elle renvoie le nombre de vues.
 :::
 
 ::: tip Collectez toutes les 60 secondes
-La plupart des métriques sont des totaux depuis le début qui évoluent lentement, et chaque collecte lance des requêtes
-SQL sur la base (avec une limite de 30 secondes). 60 secondes suffisent largement ; il n'y a rien à gagner en dessous de
-30.
+La plupart des métriques sont des totaux depuis le début qui évoluent lentement, et leur calcul lance des requêtes SQL
+sur la base (avec une limite de 30 secondes). Le résultat est réutilisé pendant 30 secondes : 60 secondes suffisent
+largement, et il n'y a rien à gagner en dessous de 30.
 :::
 
 ## Mode sans interface
@@ -100,11 +100,11 @@ Pour faire tourner Jellystics uniquement comme exportateur Prometheus, sans le t
 lectures et de synchroniser le plugin, mais ne sert que l'API et `/metrics` : ni tableau de bord, ni page
 **Mes statistiques**.
 
-::: warning Faites la première configuration avec le tableau de bord
-La **Full Jellyfin Sync** remplit le catalogue et les utilisateurs, et sa planification nocturne doit être enregistrée
-une fois ([premiers pas](/docs/getting-started/first-steps)). Démarrez une première fois avec le tableau de bord
-activé, lancez la synchronisation et enregistrez sa planification dans **Réglages → Tâches**, puis définissez
-`DISABLE_DASHBOARD=true`. Les réglages sont conservés dans la base.
+::: tip Remplir le catalogue sans attendre
+La **Full Jellyfin Sync** remplit le catalogue et les utilisateurs ; elle s'exécute chaque nuit à minuit. Pour les avoir
+tout de suite, démarrez une première fois avec le tableau de bord activé, lancez-la dans **Réglages → Tâches**
+([premiers pas](/docs/getting-started/first-steps)), puis définissez `DISABLE_DASHBOARD=true`. Les réglages sont
+conservés dans la base.
 :::
 
 ## Exemples d'alertes
@@ -119,7 +119,7 @@ groups:
         annotations:
           summary: "Jellystics does not answer to Prometheus"
       - alert: ManyStreams
-        expr: jellyfin_active_sessions > 5
+        expr: sum(jellystics_live_sessions{state="playing"}) > 5
         for: 10m
         annotations:
           summary: "More than 5 streams for 10 minutes"

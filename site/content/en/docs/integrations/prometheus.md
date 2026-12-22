@@ -28,9 +28,9 @@ curl -s -H "Authorization: Bearer <key>" http://192.168.1.20:3000/metrics | head
 You should see lines such as:
 
 ```txt
-# HELP jellyfin_total_plays Total number of plays all time
-# TYPE jellyfin_total_plays counter
-jellyfin_total_plays 4507
+# HELP jellystics_views Counted views (>= 30 s watched), all time
+# TYPE jellystics_views gauge
+jellystics_views 4507
 ```
 
 | Answer | Meaning |
@@ -71,12 +71,12 @@ If Prometheus runs in Docker on the same network as Jellystics, the target is `j
 ### Reload Prometheus and check the target
 
 Reload or restart Prometheus, then open **Status → Targets** in its interface. The `jellystics` target should be
-**UP**. Run the query `jellyfin_total_plays`: it returns the number of plays.
+**UP**. Run the query `jellystics_views`: it returns the number of views.
 :::
 
 ::: tip Scrape every 60 seconds
-Most metrics are all-time totals that change slowly, and each scrape runs SQL queries on the database (with a 30-second
-limit). 60 seconds is plenty; there is nothing to gain below 30.
+Most metrics are all-time totals that change slowly, and computing them runs SQL queries on the database (with a
+30-second limit). The result is reused for 30 seconds: 60 seconds is plenty, and there is nothing to gain below 30.
 :::
 
 ## Headless mode
@@ -97,10 +97,10 @@ key named `metrics`.
 `JF_HOST` and `JF_API_KEY` replace the setup screen. In this mode Jellystics still records plays and syncs the plugin,
 but serves only the API and `/metrics`: no dashboard and no **My statistics** page.
 
-::: warning Do the first setup with the dashboard
-The **Full Jellyfin Sync** fills the catalog and the users, and its nightly schedule must be saved once
-([first steps](/docs/getting-started/first-steps)). Start once with the dashboard enabled, run the sync and save its
-schedule in **Settings → Tasks**, then set `DISABLE_DASHBOARD=true`. Settings are kept in the database.
+::: tip Fill the catalog without waiting
+The **Full Jellyfin Sync** fills the catalog and the users; it runs every night at midnight. To have them right away,
+start once with the dashboard enabled, run it in **Settings → Tasks** ([first steps](/docs/getting-started/first-steps)),
+then set `DISABLE_DASHBOARD=true`. Settings are kept in the database.
 :::
 
 ## Alerting examples
@@ -115,7 +115,7 @@ groups:
         annotations:
           summary: "Jellystics does not answer to Prometheus"
       - alert: ManyStreams
-        expr: jellyfin_active_sessions > 5
+        expr: sum(jellystics_live_sessions{state="playing"}) > 5
         for: 10m
         annotations:
           summary: "More than 5 streams for 10 minutes"

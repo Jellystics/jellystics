@@ -3,13 +3,13 @@ title: Grafana
 description: Import the ready-made Jellystics dashboard into Grafana and adapt it, step by step.
 ---
 
-The [Jellystics-Grafana](https://github.com/Jellystics/Jellystics-Grafana) repository has a ready-made dashboard built
-on the [Prometheus metrics](/docs/integrations/metrics). It is useful if you already run Grafana, want Jellystics next
-to your other servers, or need long-term trends and alerts.
+The [Jellystics-Grafana](https://github.com/Jellystics/Jellystics-Grafana) repository has a ready-made dashboard of
+51 panels built on the [Prometheus metrics](/docs/integrations/metrics). It is useful if you already run Grafana, want
+Jellystics next to your other servers, or need long-term trends and alerts.
 
 ::: note Before you start
-Prometheus must already scrape Jellystics: follow [Prometheus](/docs/integrations/prometheus) first, and check that
-the query `jellyfin_total_plays` returns a value.
+You need Grafana 11.5 or newer and Prometheus 2.33 or newer, and Prometheus must already scrape Jellystics: follow
+[Prometheus](/docs/integrations/prometheus) first, and check that the query `jellystics_views` returns a value.
 :::
 
 ::: steps
@@ -34,28 +34,38 @@ your Prometheus data source and click **Import**.
 
 ### Check the panels
 
-The dashboard opens on the last 30 days and refreshes every 5 minutes. The top row (active sessions, plays, watch hours,
-users, libraries, completion rate) should show values right away.
+The dashboard opens on the last 30 days and refreshes every minute. The **Overview** row (views, watch time, users,
+libraries, live sessions, completion rate) should show values right away.
 :::
+
+The dashboard uid is `jellystics-main-v2`: importing it again replaces the previous version. The old dashboard
+(`jellystics-main-v1`) is left alone; delete it once you have switched.
 
 ## What is in the dashboard
 
-| Section | Panels |
+| Row | Panels |
 |---|---|
-| Top of the dashboard | Active sessions, plays, watch hours, users, libraries, completion rate, plays over time, media type breakdown. |
-| Users | Top users by plays and by watch hours. |
-| Libraries & Content | Top libraries, top 20 most played items. |
-| Clients & Playback | Clients, playback method. |
-| Time Patterns (All Time) | Plays by hour of day and by day of week. |
-| Library Inventory | Items by type, unwatched items by type, binge sessions, completed vs abandoned, completion %. |
-| Trends over Time | Plays by library, by media type and by playback method, watch hours by user. |
+| Overview | Views, watch time, users, libraries, live sessions, completion rate, binge sessions; views, watch time and live sessions over time; the sessions playing now. |
+| Users | Top users by views and by watch time, views per user over time, a users table. |
+| Content & libraries | Top libraries, media types, clients, the 20 most played items, completed and abandoned views. |
+| Playback quality & transcoding | Play method, local or remote origin, video range, hardware acceleration, transcode reasons, audio and subtitle languages, bitrate, transcodes over time. |
+| Activity (all time) | Weekday × hour heatmap, views by hour of day and by day of week. |
+| Library inventory | Items and unwatched items by type. |
+| Exporter health | Last play, snapshot age and duration, query errors, database size, data sources. |
 
-## Why some panels start empty
+The variables at the top of the dashboard choose the data source, filter by **user** or **library**, and set
+`jellystics_url`, the address opened by the **Open Jellystics** link.
 
-Most metrics are **all-time totals**. Panels that show a total (top users, time patterns, inventory) are complete from
-the first scrape. Panels that show **change over time** (*Plays over Time*, *Trends over Time*) use `increase()`
-between scrapes: they start at the moment Prometheus started scraping Jellystics, and fill up as time passes. Your
-older history is in the totals, not in these curves.
+## How the charts over time work
+
+The `jellystics_*` metrics are gauges computed from the whole history, so they can go **down** after a purge, a restore
+or a re-import. The time panels chart the difference between two points (`value - value one interval before`), not
+`increase()` or `rate()`, which would read a decrease as a counter reset and draw a false spike.
+
+- They start when Prometheus started scraping Jellystics and fill up as time passes. Your older history is in the
+  totals, not in these curves.
+- The top items, the heatmap and the hour and weekday charts cover the whole history and ignore the dashboard time
+  range.
 
 ::: tip The history is in Jellystics
 For past periods, use the Jellystics dashboard: it computes any period from the full history. Grafana is best for what
@@ -65,9 +75,10 @@ happens from now on, next to your other metrics.
 ## Adapt it
 
 - **Several Jellystics instances**: add a label per instance in the scrape configuration and filter the queries on it.
-- **Your own panels**: every query is plain PromQL on the `jellyfin_*` metrics. See the
+- **Your own panels**: every query is plain PromQL. See the
   [PromQL examples](/docs/integrations/metrics#promql-examples).
-- **Alerts**: Grafana alerting works on the same queries, for example `jellyfin_active_sessions > 5`.
+- **Alerts**: Grafana alerting works on the same queries, for example
+  `sum(jellystics_live_sessions{state="playing"}) > 5`.
 
 ## Next steps
 

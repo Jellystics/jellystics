@@ -4,12 +4,14 @@ description: Importer le tableau de bord Jellystics prêt à l'emploi dans Grafa
 ---
 
 Le dépôt [Jellystics-Grafana](https://github.com/Jellystics/Jellystics-Grafana) contient un tableau de bord prêt à
-l'emploi, construit sur les [métriques Prometheus](/docs/integrations/metrics). Il est utile si vous utilisez déjà
-Grafana, voulez Jellystics à côté de vos autres serveurs, ou avez besoin de tendances et d'alertes à long terme.
+l'emploi de 51 panneaux, construit sur les [métriques Prometheus](/docs/integrations/metrics). Il est utile si vous
+utilisez déjà Grafana, voulez Jellystics à côté de vos autres serveurs, ou avez besoin de tendances et d'alertes à long
+terme.
 
 ::: note Avant de commencer
-Prometheus doit déjà collecter Jellystics : suivez d'abord [Prometheus](/docs/integrations/prometheus), et vérifiez que
-la requête `jellyfin_total_plays` renvoie une valeur.
+Il faut Grafana 11.5 ou plus récent et Prometheus 2.33 ou plus récent, et Prometheus doit déjà collecter Jellystics :
+suivez d'abord [Prometheus](/docs/integrations/prometheus), et vérifiez que la requête `jellystics_views` renvoie une
+valeur.
 :::
 
 ::: steps
@@ -34,32 +36,42 @@ Dans Grafana : **Dashboards → New → Import**, cliquez sur **Upload dashboar
 
 ### Vérifier les panneaux
 
-Le tableau de bord s'ouvre sur les 30 derniers jours et s'actualise toutes les 5 minutes. La rangée du haut (sessions
-actives, lectures, heures de visionnage, utilisateurs, bibliothèques, taux de complétion) doit afficher des valeurs
+Le tableau de bord s'ouvre sur les 30 derniers jours et s'actualise toutes les minutes. La rangée **Overview** (vues,
+temps de lecture, utilisateurs, bibliothèques, sessions en direct, taux de complétion) doit afficher des valeurs
 immédiatement.
 :::
 
 Les libellés de Grafana sont donnés en anglais ; ils peuvent différer si votre Grafana est en français.
 
+L'uid du tableau de bord est `jellystics-main-v2` : le réimporter remplace la version précédente. L'ancien tableau de
+bord (`jellystics-main-v1`) n'est pas touché ; supprimez-le une fois la bascule faite.
+
 ## Ce que contient le tableau de bord
 
-| Section | Panneaux |
+| Rangée | Panneaux |
 |---|---|
-| Haut du tableau de bord | Sessions actives, lectures, heures de visionnage, utilisateurs, bibliothèques, taux de complétion, lectures dans le temps, répartition par type de média. |
-| Users | Top des utilisateurs par lectures et par heures de visionnage. |
-| Libraries & Content | Top des bibliothèques, top 20 des contenus les plus lus. |
-| Clients & Playback | Clients, méthode de lecture. |
-| Time Patterns (All Time) | Lectures par heure de la journée et par jour de la semaine. |
-| Library Inventory | Contenus par type, contenus jamais vus par type, sessions de binge, terminés vs abandonnés, % de complétion. |
-| Trends over Time | Lectures par bibliothèque, par type de média et par méthode de lecture, heures de visionnage par utilisateur. |
+| Overview | Vues, temps de lecture, utilisateurs, bibliothèques, sessions en direct, taux de complétion, sessions de binge ; vues, temps de lecture et sessions dans le temps ; les sessions en cours. |
+| Users | Top des utilisateurs par vues et par temps de lecture, vues par utilisateur dans le temps, tableau des utilisateurs. |
+| Content & libraries | Top des bibliothèques, types de média, clients, les 20 contenus les plus lus, vues terminées et abandonnées. |
+| Playback quality & transcoding | Méthode de lecture, origine locale ou distante, plage vidéo, accélération matérielle, raisons de transcodage, langues audio et des sous-titres, débit, transcodages dans le temps. |
+| Activity (all time) | Carte de chaleur jour × heure, vues par heure de la journée et par jour de la semaine. |
+| Library inventory | Contenus et contenus jamais vus, par type. |
+| Exporter health | Dernière lecture, âge et durée du calcul, erreurs de requêtes, taille de la base, sources des données. |
 
-## Pourquoi certains panneaux démarrent vides
+Les variables en haut du tableau de bord choisissent la source de données, filtrent par **utilisateur** ou
+**bibliothèque**, et définissent `jellystics_url`, l'adresse ouverte par le lien **Open Jellystics**.
 
-La plupart des métriques sont des **totaux depuis le début**. Les panneaux qui affichent un total (top utilisateurs,
-rythmes, inventaire) sont complets dès la première collecte. Les panneaux qui montrent une **évolution dans le temps**
-(*Plays over Time*, *Trends over Time*) utilisent `increase()` entre deux collectes : ils commencent au moment où
-Prometheus a commencé à collecter Jellystics, et se remplissent avec le temps. Votre historique plus ancien est dans les
-totaux, pas dans ces courbes.
+## Comment fonctionnent les courbes dans le temps
+
+Les métriques `jellystics_*` sont des jauges calculées à partir de tout l'historique : elles peuvent donc **baisser**
+après une purge, une restauration ou un réimport. Les panneaux temporels tracent la différence entre deux points
+(`valeur - valeur un intervalle plus tôt`), et non `increase()` ou `rate()`, qui prendraient une baisse pour une remise
+à zéro du compteur et dessineraient un faux pic.
+
+- Elles commencent au moment où Prometheus a commencé à collecter Jellystics et se remplissent avec le temps. Votre
+  historique plus ancien est dans les totaux, pas dans ces courbes.
+- Les contenus les plus lus, la carte de chaleur et les graphiques par heure et par jour couvrent tout l'historique et
+  ignorent la période du tableau de bord.
 
 ::: tip L'historique est dans Jellystics
 Pour les périodes passées, utilisez le tableau de bord de Jellystics : il calcule n'importe quelle période à partir de
@@ -70,9 +82,10 @@ l'historique complet. Grafana est idéal pour ce qui se passe à partir de maint
 
 - **Plusieurs instances de Jellystics** : ajoutez un label par instance dans la configuration de collecte et filtrez
   les requêtes dessus.
-- **Vos propres panneaux** : chaque requête est du PromQL simple sur les métriques `jellyfin_*`. Voir les
+- **Vos propres panneaux** : chaque requête est du PromQL simple. Voir les
   [exemples PromQL](/docs/integrations/metrics#exemples-promql).
-- **Alertes** : les alertes Grafana fonctionnent sur les mêmes requêtes, par exemple `jellyfin_active_sessions > 5`.
+- **Alertes** : les alertes Grafana fonctionnent sur les mêmes requêtes, par exemple
+  `sum(jellystics_live_sessions{state="playing"}) > 5`.
 
 ## Et ensuite
 
