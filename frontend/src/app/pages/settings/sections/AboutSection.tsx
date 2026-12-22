@@ -14,7 +14,9 @@ export function AboutSection() {
   const q = useQuery({ queryKey: ['settings', 'about'], queryFn: () => apiFetch<VersionInfo>('/api/CheckForUpdates'), retry: false })
   const info = q.data && !Array.isArray(q.data) ? q.data : undefined
   const current = info?.current_version ? `v${info.current_version}` : '—'
-  const upToDate = !!info && !info.update_available && info.current_version !== '0.0.0'
+  // The server answers 200 with "N/A" when it could not reach GitHub: that is not "up to date".
+  const checkFailed = info?.latest_version === 'N/A'
+  const upToDate = !!info && !checkFailed && !info.update_available && info.current_version !== '0.0.0'
 
   return (
     <div className={styles.stack}>
@@ -29,11 +31,13 @@ export function AboutSection() {
               </div>
               <div className={styles.row}>
                 <span className={styles.grow}>{t('app.settings.about.latest')}</span>
-                {q.isLoading ? <Skeleton width={64} height={20} /> : <span className={styles.mono}>{info?.latest_version ?? '—'}</span>}
+                {q.isLoading ? <Skeleton width={64} height={20} /> : <span className={styles.mono}>{(!checkFailed && info?.latest_version) || '—'}</span>}
               </div>
               {info && (
                 <div className={styles.row} role="status">
-                  {info.update_available ? <Badge tone="warning">{t('app.settings.about.updateAvailable')}</Badge> : upToDate ? <Badge tone="good">{t('app.settings.about.upToDate')}</Badge> : null}
+                  {checkFailed ? <Badge tone="warning">{t('app.settings.about.checkError')}</Badge>
+                    : info.update_available ? <Badge tone="warning">{t('app.settings.about.updateAvailable')}</Badge>
+                      : upToDate ? <Badge tone="good">{t('app.settings.about.upToDate')}</Badge> : null}
                   <span className={styles.status}>{info.message}</span>
                   {info.update_available && (
                     <a className={buttonClass({ variant: 'primary', size: 'sm' })} href={`${REPO_URL}/releases/latest`} target="_blank" rel="noopener noreferrer">{t('app.settings.about.download')}</a>

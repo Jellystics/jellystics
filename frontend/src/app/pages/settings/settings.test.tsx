@@ -463,6 +463,14 @@ it('about: shows versions and the update link', async () => {
   expect(screen.getByRole('link', { name: 'app.settings.about.download' })).toHaveAttribute('href', expect.stringContaining('/releases/latest'))
 })
 
+it('about: a failed update check is not reported as up to date', async () => {
+  routes = { 'GET /api/CheckForUpdates': () => ({ current_version: '1.0.0', latest_version: 'N/A', update_available: false, message: 'Failed to fetch latest version' }) }
+  renderSection('about')
+  expect(await screen.findByText('app.settings.about.checkError')).toBeInTheDocument()
+  expect(screen.queryByText('app.settings.about.upToDate')).toBeNull()
+  expect(screen.queryByText('N/A')).toBeNull()
+})
+
 it('tabs navigate between sections', async () => {
   routes = { 'GET /api/CheckForUpdates': () => ({ current_version: '1.0.0' }), 'GET /logs/getLogs': () => [] }
   render(
