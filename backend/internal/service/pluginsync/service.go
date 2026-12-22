@@ -279,6 +279,10 @@ func (s *Service) Run(ctx context.Context) (Result, error) {
 		if err != nil {
 			return err
 		}
+		acts, err = s.trackedPlays(ctx, jf, acts)
+		if err != nil {
+			return err
+		}
 		for _, a := range acts {
 			if a.Source == repository.SourceJellysticsPlugin {
 				pluginIds = append(pluginIds, a.Id)
@@ -320,7 +324,11 @@ func (s *Service) Run(ctx context.Context) (Result, error) {
 				return err
 			}
 			res.UserData += len(rows)
-			return s.repos.PluginSync.UpsertUserDataEvents(ctx, mapUserDataEvents(rows))
+			events, err := s.trackedUserData(ctx, jf, mapUserDataEvents(rows))
+			if err != nil {
+				return err
+			}
+			return s.repos.PluginSync.UpsertUserDataEvents(ctx, events)
 		}},
 		{jellyfin.JellysticsLogins, &st.CursorLogins, func(p *jellyfin.JellysticsPage) error {
 			rows, err := p.Logins()
@@ -328,7 +336,11 @@ func (s *Service) Run(ctx context.Context) (Result, error) {
 				return err
 			}
 			res.Logins += len(rows)
-			return s.repos.PluginSync.UpsertLogins(ctx, mapLogins(rows))
+			logins, err := s.trackedLogins(ctx, mapLogins(rows))
+			if err != nil {
+				return err
+			}
+			return s.repos.PluginSync.UpsertLogins(ctx, logins)
 		}},
 	}
 	var annexErr error

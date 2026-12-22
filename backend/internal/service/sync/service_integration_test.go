@@ -28,6 +28,8 @@ type mockJF struct {
 	libraries []jellyfin.Library
 	// items maps IncludeItemTypes (comma-joined) -> items returned for /Items.
 	items map[string][]jellyfin.Item
+	// locations maps a library id to the paths of its virtual folder.
+	locations map[string][]string
 	// failItems makes /Items answer 500 for these IncludeItemTypes.
 	failItems map[string]bool
 	// userData maps item id -> user data returned by GET /Items/{id}.
@@ -67,7 +69,7 @@ func newMockJF(t *testing.T) *mockJF {
 			if id == "" {
 				id = l.Id
 			}
-			out = append(out, jellyfin.VirtualFolder{Name: l.Name, CollectionType: l.CollectionType, ItemId: id})
+			out = append(out, jellyfin.VirtualFolder{Name: l.Name, CollectionType: l.CollectionType, ItemId: id, Locations: m.locations[id]})
 		}
 		writeJSON(w, out)
 	})

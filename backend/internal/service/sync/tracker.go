@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/database/models"
@@ -592,7 +592,6 @@ func (s *Service) SessionTick(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	untracked := untrackedUsers(cfg)
 	sessions, err := s.client().GetSessions(ctx)
 	if err != nil {
 		return // Jellyfin unreachable: keep state, never close plays on errors
@@ -609,6 +608,10 @@ func (s *Service) SessionTick(ctx context.Context) {
 	s.hub.Emit("sessions", sessions)
 
 	existing, err := s.repos.Watchdog.List(ctx)
+	if err != nil {
+		return
+	}
+	ex, err := s.trackingExclusions(ctx, cfg, sessions, existing)
 	if err != nil {
 		return
 	}
@@ -629,7 +632,7 @@ func (s *Service) SessionTick(ctx context.Context) {
 
 	for _, sess := range sessions {
 		o, ok := observe(sess)
-		if !ok || untracked[normUserID(sess.UserId)] {
+		if !ok || ex.Excluded(sess.UserId, o.itemId, o.parentId) {
 			continue
 		}
 		live[sess.Id] = true
@@ -661,8 +664,8 @@ func (s *Service) SessionTick(ctx context.Context) {
 	}
 
 	for _, wd := range existing {
-		if !live[wd.Id] && wd.UserId != nil && untracked[normUserID(*wd.UserId)] {
-			// The user was made untracked during this play: drop it unrecorded.
+		if !live[wd.Id] && excludedPlay(ex, wd) {
+			// Its user or library was excluded during this play: drop it unrecorded.
 			_ = s.repos.Watchdog.Delete(ctx, wd.Id)
 			continue
 		}
@@ -675,6 +678,10 @@ func (s *Service) SessionTick(ctx context.Context) {
 			closed = append(closed, c)
 		}
 	}
+
+	// A session that moved on to another item closes a play that may have been
+	// excluded meanwhile.
+	closed = slices.DeleteFunc(closed, func(c closedPlay) bool { return !c.deleteRow && excludedPlay(ex, c.wd) })
 
 	if len(closed) > 0 {
 		healthy, known := s.pluginState(ctx, now)
@@ -731,26 +738,6 @@ func (s *Service) SessionTick(ctx context.Context) {
 		}
 	}
 }
-
-// untrackedUsers is the set of users whose playback is not recorded (the
-// "Untracked users" setting, settings.ExcludedUsers), by normUserID.
-func untrackedUsers(cfg *models.AppConfig) map[string]bool {
-	var st struct{ ExcludedUsers []any }
-	if cfg == nil || len(cfg.Settings) == 0 || json.Unmarshal(cfg.Settings, &st) != nil {
-		return nil
-	}
-	out := make(map[string]bool, len(st.ExcludedUsers))
-	for _, v := range st.ExcludedUsers {
-		if id, ok := v.(string); ok && id != "" {
-			out[normUserID(id)] = true
-		}
-	}
-	return out
-}
-
-// normUserID makes Jellyfin ids comparable whatever their format (dashed GUID
-// or 32 hex digits, any case).
-func normUserID(id string) string { return strings.ToLower(strings.ReplaceAll(id, "-", "")) }
 
 // pluginState reports whether the Jellystics plugin is healthy (its plays
 // are authoritative, the tracker must not write) and whether it has ever

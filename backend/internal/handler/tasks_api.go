@@ -170,7 +170,7 @@ func (h *TasksApiHandler) ImportBackup(c *gin.Context) {
 	scanner := bufio.NewScanner(f)
 	var activities []models.JFPlaybackActivity
 	lineNum := 0
-	imported, skipped := 0, 0
+	imported, skipped, excluded := 0, 0, 0
 
 	for scanner.Scan() {
 		lineNum++
@@ -237,6 +237,14 @@ func (h *TasksApiHandler) ImportBackup(c *gin.Context) {
 				deduped = append(deduped, a)
 			}
 		}
+		// Untracked users and libraries are left out.
+		kept, err := h.repos.TrackedPlays(c.Request.Context(), deduped, nil)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to apply the tracking settings: " + err.Error()})
+			return
+		}
+		excluded = len(deduped) - len(kept)
+		deduped = kept
 		if err := h.repos.Playback.Upsert(c.Request.Context(), deduped); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to import: " + err.Error()})
 			return
@@ -261,7 +269,7 @@ func (h *TasksApiHandler) ImportBackup(c *gin.Context) {
 		ResetStatsCaches()
 	}
 
-	c.JSON(http.StatusOK, gin.H{"imported": imported, "skipped": skipped, "total": lineNum})
+	c.JSON(http.StatusOK, gin.H{"imported": imported, "skipped": skipped, "excluded": excluded, "total": lineNum})
 }
 
 // ptr returns a pointer to a string literal.

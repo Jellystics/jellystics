@@ -31,6 +31,8 @@ type Service struct {
 
 	tickMu   gosync.Mutex // serialises SessionTick (ticker + manual task)
 	notifier Notifier     // optional: playback start/stop notifications
+
+	pathLibraries map[string]string // item id -> library found by path (see lookupLibraries), under tickMu
 }
 
 // Notifier receives the movie / episode plays that started or stopped during

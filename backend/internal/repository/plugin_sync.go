@@ -200,6 +200,8 @@ type PluginSyncRepository interface {
 	// "Id") order after the given cursor (nil afterAt = from the start).
 	CountPushable(ctx context.Context) (int64, error)
 	ListPushable(ctx context.Context, afterAt *time.Time, afterId string, limit int) ([]models.JFPlaybackActivity, error)
+	// StoredPlayIds reports which of the play ids are already stored.
+	StoredPlayIds(ctx context.Context, ids []string) (map[string]bool, error)
 	// CountPluginPlays counts the plays recorded by the Jellystics plugin.
 	CountPluginPlays(ctx context.Context) (int64, error)
 
@@ -277,6 +279,20 @@ func (r *pluginSyncRepo) ListPushable(ctx context.Context, afterAt *time.Time, a
 	}
 	err := q.Order(`"StartedAt", "Id"`).Limit(limit).Find(&out).Error
 	return out, err
+}
+
+func (r *pluginSyncRepo) StoredPlayIds(ctx context.Context, ids []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for start := 0; start < len(ids); start += 500 {
+		var found []string
+		if err := r.db.WithContext(ctx).Model(&models.JFPlaybackActivity{}).Where(`"Id" IN ?`, ids[start:min(start+500, len(ids))]).Pluck(`"Id"`, &found).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range found {
+			out[id] = true
+		}
+	}
+	return out, nil
 }
 
 func (r *pluginSyncRepo) CountPluginPlays(ctx context.Context) (int64, error) {

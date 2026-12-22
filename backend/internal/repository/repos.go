@@ -406,11 +406,17 @@ func displayTZ() string {
 //     and either overlapping in time (TZ-interpreted), or — robust to a
 //     missing/wrong TZ setting — starting within ±14 h with a similar duration.
 //
+//   - Rows of untracked users or libraries are skipped (see Exclusions).
+//
 // samePlaySrc: existing row a is the same play as staged PBR row src.
 var samePlaySrc = SamePlayCond(`a."UserId"`, `a."ItemId"`, `a."StartedAt"`, `a."PlaybackDuration"`,
 	`src."UserId"`, `src."ItemId"`, `src.started_at`, `src.dur`)
 
 func (r *pluginDataRepo) MergeIntoPlaybackActivity(ctx context.Context) error {
+	skip, err := excludedStagedRows(ctx, New(r.db))
+	if err != nil {
+		return err
+	}
 	return r.db.WithContext(ctx).Exec(`
 		WITH src AS (
 			SELECT
@@ -470,6 +476,7 @@ func (r *pluginDataRepo) MergeIntoPlaybackActivity(ctx context.Context) error {
 		LEFT JOIN jf_users u ON u."Id" = src."UserId"
 		WHERE src.media_type IN ('Movie', 'Episode', 'Audio')
 		  AND src.started_at < now() - interval '1 day'
+		  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(CAST(@skip AS jsonb)) AS k(id) WHERE k.id = src."rowid")
 		  AND NOT EXISTS (
 			SELECT 1 FROM jf_activity_watchdog w
 			WHERE w."UserId" = src."UserId" AND w."ItemId" = src."ItemId"
@@ -507,7 +514,7 @@ func (r *pluginDataRepo) MergeIntoPlaybackActivity(ctx context.Context) error {
 		  AND EXCLUDED."PlaybackDuration" > 0
 		  AND jf_playback_activity."UserId" = EXCLUDED."UserId"
 		  AND COALESCE(jf_playback_activity."ItemId", jf_playback_activity."EpisodeId", jf_playback_activity."NowPlayingItemId") = EXCLUDED."ItemId"
-	`, sql.Named("tz", displayTZ())).Error
+	`, sql.Named("tz", displayTZ()), sql.Named("skip", skip)).Error
 }
 
 // BackfillTracking fills the accurate-tracking columns (migration 008) of
