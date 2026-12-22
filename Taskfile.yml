@@ -51,7 +51,7 @@ tasks:
     dir: backend
     vars:
       VERSION:
-        sh: git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo "dev"
+        sh: v=$(git describe --tags --abbrev=0 2>/dev/null) && echo "${v#v}" || echo "dev"
     cmds:
       - go run -ldflags "-X 'github.com/Jellystics/Jellystics/internal/handler.currentAppVersion={{.VERSION}}'" ./cmd/server
 
@@ -60,7 +60,7 @@ tasks:
     dir: backend
     vars:
       VERSION:
-        sh: git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo "dev"
+        sh: v=$(git describe --tags --abbrev=0 2>/dev/null) && echo "${v#v}" || echo "dev"
     cmds:
       - go build -ldflags "-X 'github.com/Jellystics/Jellystics/internal/handler.currentAppVersion={{.VERSION}}'" -o ../dist/jellystics ./cmd/server
 
@@ -115,5 +115,7 @@ tasks:
       - task: clean
       - rm -rf frontend/node_modules frontend/dist
       - rm -rf dist
-      - rm -f backend/internal/assets/web/*
+      # Back to the tracked placeholder: the Go build needs a file to embed
+      - find backend/internal/assets/web -mindepth 1 -delete
+      - git checkout -- backend/internal/assets/web
       - echo "Full clean done"
