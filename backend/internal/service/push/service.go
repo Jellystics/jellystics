@@ -79,6 +79,35 @@ func (webpushSender) Send(ctx context.Context, sub models.PushSubscription, payl
 type Service struct {
 	repo   repository.PushRepository
 	sender Sender
+	// sessionActive reports whether a login session is still allowed to be
+	// notified; nil means every stored subscription is.
+	sessionActive func(ctx context.Context, sessionId string) bool
+}
+
+// SetSessionCheck installs the check run before notifying a session: a
+// subscription must not outlive the admin rights it was created with.
+func (s *Service) SetSessionCheck(fn func(ctx context.Context, sessionId string) bool) {
+	s.sessionActive = fn
+}
+
+// activeOnly drops the subscriptions whose login session is over.
+func (s *Service) activeOnly(ctx context.Context, subs []models.PushSubscription) []models.PushSubscription {
+	if s.sessionActive == nil {
+		return subs
+	}
+	active := map[string]bool{}
+	out := make([]models.PushSubscription, 0, len(subs))
+	for _, sub := range subs {
+		ok, seen := active[sub.AuthSessionId]
+		if !seen {
+			ok = s.sessionActive(ctx, sub.AuthSessionId)
+			active[sub.AuthSessionId] = ok
+		}
+		if ok {
+			out = append(out, sub)
+		}
+	}
+	return out
 }
 
 func New(repos *repository.Container) *Service {
@@ -170,6 +199,7 @@ func (s *Service) deliver(ctx context.Context, events []Event) {
 		log.Printf("[push] cannot list subscriptions: %v", err)
 		return
 	}
+	subs = s.activeOnly(ctx, subs)
 	if len(subs) == 0 {
 		return
 	}

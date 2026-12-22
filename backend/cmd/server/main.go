@@ -101,9 +101,12 @@ func main() {
 	pluginSvc.PublicURL, pluginSvc.Port = cfg.PublicURL, cfg.Port
 	pushSvc := pushsvc.New(repos)
 	syncSvc.SetNotifier(pushSvc)
+	authSvc := authsvc.New(repos, jfClient, cfg)
+	// A revoked or demoted admin stops receiving notifications.
+	pushSvc.SetSessionCheck(authSvc.SessionActive)
 	svcs := &service.Container{
 		Push:       pushSvc,
-		Auth:       authsvc.New(repos, jfClient, cfg),
+		Auth:       authSvc,
 		Sync:       syncSvc,
 		Stats:      statssvc.New(repos),
 		Task:       taskSvc,

@@ -225,9 +225,8 @@ func (s *Service) Authenticate(ctx context.Context, tokenStr string) (*Claims, e
 
 // SessionActive reports whether the login session still exists and, once its
 // validation window expired, still belongs to a Jellyfin administrator. It is
-// for work done on behalf of a session without a request (push notifications),
-// so it does not count as activity of that session. Like Authenticate, it keeps
-// a session that Jellyfin cannot be asked about.
+// for work done on behalf of a session without a request (push notifications).
+// Like Authenticate, it keeps a session that Jellyfin cannot be asked about.
 func (s *Service) SessionActive(ctx context.Context, sessionId string) bool {
 	sess, err := s.repos.AuthSession.Get(ctx, sessionId)
 	if err != nil {
