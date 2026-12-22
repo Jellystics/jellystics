@@ -2,7 +2,10 @@ package task
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,56 +110,171 @@ func TestRun_ErrorWritesFailedLogAndReturnsError(t *testing.T) {
 	}
 }
 
-// TestRun_Reentrancy proves a second Run while one is in flight is a no-op:
-// its fn never executes and Run returns nil immediately.
-func TestRun_Reentrancy(t *testing.T) {
-	svc, _ := newSvc(t)
-
-	release := make(chan struct{})
+// startBlocked runs a task that holds its turn until release is closed.
+func startBlocked(t *testing.T, svc *Service, name string) (release chan struct{}, done chan error) {
+	t.Helper()
+	release, done = make(chan struct{}), make(chan error, 1)
 	started := make(chan struct{})
-	firstDone := make(chan error, 1)
-
 	go func() {
-		firstDone <- svc.Run(context.Background(), "long-task", func(ctx context.Context) error {
+		done <- svc.Run(context.Background(), name, func(ctx context.Context) error {
 			close(started)
-			<-release // block until the test lets it finish
-			return nil
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		})
 	}()
-
-	// Wait for the first task to be running.
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):
 		t.Fatal("first task did not start in time")
 	}
+	return release, done
+}
 
-	// Second Run must return nil immediately without executing its fn.
-	secondRan := false
-	err := svc.Run(context.Background(), "second-task", func(ctx context.Context) error {
-		secondRan = true
-		return errors.New("should never run")
-	})
-	if err != nil {
-		t.Errorf("re-entrant Run error = %v, want nil", err)
-	}
-	if secondRan {
-		t.Error("second fn executed while first task was running; re-entrancy guard failed")
-	}
-
-	// Let the first task complete.
-	close(release)
+func wait(t *testing.T, done chan error) error {
+	t.Helper()
 	select {
-	case err := <-firstDone:
-		if err != nil {
-			t.Errorf("first Run error = %v, want nil", err)
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("task did not finish in time")
+		return nil
+	}
+}
+
+// A task that collides with another one waits for its turn instead of being
+// dropped, and the same task is never queued twice.
+func TestRun_CollidingTaskWaitsAndRuns(t *testing.T) {
+	svc, repos := newSvc(t)
+	release, firstDone := startBlocked(t, svc, "Full Jellyfin Sync")
+
+	var runs atomic.Int32
+	secondDone := make(chan error, 1)
+	go func() {
+		secondDone <- svc.Run(context.Background(), "Backup", func(context.Context) error {
+			runs.Add(1)
+			return nil
+		})
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for !queued(svc, "Backup") {
+		if time.Now().After(deadline) {
+			t.Fatal("colliding task was not queued")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("first task did not finish in time")
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Same task again, while waiting and while running: not queued.
+	for _, name := range []string{"Backup", "Full Jellyfin Sync"} {
+		if err := svc.Run(context.Background(), name, func(context.Context) error {
+			t.Errorf("duplicate %q ran", name)
+			return nil
+		}); err != nil {
+			t.Errorf("duplicate %q: %v", name, err)
+		}
+	}
+	if runs.Load() != 0 || !svc.Busy() {
+		t.Fatalf("waiting task: runs = %d, busy = %v", runs.Load(), svc.Busy())
 	}
 
-	if got := svc.Status(); got != StatusIdle {
-		t.Errorf("status after completion = %q, want %q", got, StatusIdle)
+	close(release)
+	if err := wait(t, firstDone); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, secondDone); err != nil {
+		t.Fatal(err)
+	}
+	if runs.Load() != 1 {
+		t.Errorf("waiting task ran %d times, want 1", runs.Load())
+	}
+	if result, ok := findLog(t, repos, "Backup"); !ok || result != "success" {
+		t.Errorf("Backup log = %q (%v)", result, ok)
+	}
+	if svc.Status() != StatusIdle || svc.Busy() {
+		t.Errorf("after both: status = %q busy = %v", svc.Status(), svc.Busy())
+	}
+}
+
+func queued(s *Service, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pending[name]
+}
+
+func TestRun_PanicIsRecordedAndTheNextTaskRuns(t *testing.T) {
+	svc, repos := newSvc(t)
+	err := svc.Run(context.Background(), "Backup", func(context.Context) error { panic("boom") })
+	if err == nil {
+		t.Fatal("a panic must be reported as an error")
+	}
+	if result, _ := findLog(t, repos, "Backup"); result != "failed" {
+		t.Errorf("log result = %q, want failed", result)
+	}
+	ran := false
+	_ = svc.Run(context.Background(), "Backup", func(context.Context) error { ran = true; return nil })
+	if !ran || svc.Status() != StatusIdle {
+		t.Errorf("after a panic: ran = %v, status = %q", ran, svc.Status())
+	}
+}
+
+func TestRun_LogStaysValidJSONWithQuotedErrors(t *testing.T) {
+	svc, repos := newSvc(t)
+	_ = svc.Run(context.Background(), "Backup", func(context.Context) error {
+		return errors.New(`Get "http://jf/Users": refused`)
+	})
+	logs, err := repos.Log.List(context.Background(), 1)
+	if err != nil || len(logs) != 1 || logs[0].Log == nil {
+		t.Fatalf("logs = %v, %v", logs, err)
+	}
+	var lines []struct{ Message string }
+	if err := json.Unmarshal([]byte(*logs[0].Log), &lines); err != nil || !strings.Contains(lines[0].Message, `"http://jf/Users"`) {
+		t.Errorf("log is not the expected JSON (%v): %s", err, *logs[0].Log)
+	}
+}
+
+func TestCancel_StopsTheRunningTask(t *testing.T) {
+	svc, repos := newSvc(t)
+	if svc.Cancel() {
+		t.Error("Cancel on an idle service must report false")
+	}
+	_, done := startBlocked(t, svc, "Backup")
+	if !svc.Cancel() {
+		t.Fatal("Cancel reported nothing running")
+	}
+	if err := wait(t, done); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if result, _ := findLog(t, repos, "Backup"); result != "failed" {
+		t.Errorf("log result = %q, want failed", result)
+	}
+}
+
+func TestShutdown_DropsWaitingAndCancelsTheRunningTask(t *testing.T) {
+	svc, _ := newSvc(t)
+	_, running := startBlocked(t, svc, "Full Jellyfin Sync")
+	waiting := make(chan error, 1)
+	go func() {
+		waiting <- svc.Run(context.Background(), "Backup", func(context.Context) error {
+			t.Error("waiting task ran during shutdown")
+			return nil
+		})
+	}()
+	for !queued(svc, "Backup") {
+		time.Sleep(5 * time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	svc.Shutdown(ctx)
+	if err := wait(t, waiting); !errors.Is(err, ErrShuttingDown) {
+		t.Errorf("waiting task: %v", err)
+	}
+	if err := wait(t, running); !errors.Is(err, context.Canceled) {
+		t.Errorf("running task: %v", err)
+	}
+	if err := svc.Run(context.Background(), "Backup", func(context.Context) error { return nil }); !errors.Is(err, ErrShuttingDown) {
+		t.Errorf("Run after Shutdown: %v", err)
 	}
 }
 

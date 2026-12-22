@@ -301,15 +301,12 @@ func (h *ConfigApiHandler) saveSettings(c *gin.Context, settings map[string]inte
 // ─── stopTask ──────────────────────────────────────────────────────────────────
 
 // GET /api/stopTask
-// The Go task service does not yet have a Cancel mechanism (the Node.js backend
-// used a cancellable child process). We signal intent and return appropriate
-// status based on whether a task is currently running.
+// Cancels the running task's context; it is then recorded as failed.
 func (h *ConfigApiHandler) StopTask(c *gin.Context) {
-	if h.svcs.Task.Status() != "running" {
+	if !h.svcs.Task.Cancel() {
 		c.String(http.StatusBadRequest, "Task is not running")
 		return
 	}
-	// The task service exposes no cancel channel yet; best-effort acknowledgement.
 	c.String(http.StatusOK, "Task Stopped")
 }
 

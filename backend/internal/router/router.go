@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"log"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/Jellystics/Jellystics/internal/service"
 	authsvc "github.com/Jellystics/Jellystics/internal/service/auth"
 	"github.com/Jellystics/Jellystics/internal/service/scheduler"
+	tasksvc "github.com/Jellystics/Jellystics/internal/service/task"
 	"github.com/Jellystics/Jellystics/internal/ws"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
@@ -141,8 +143,8 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	// Sync
 	sync := authed.Group("/sync")
 	{
-		sync.POST("/full", syncH.FullSync)
-		sync.POST("/libraries", syncH.SyncLibraries)
+		sync.POST("/full", rejectWhenBusy(svcs.Task), syncH.FullSync)
+		sync.POST("/libraries", rejectWhenBusy(svcs.Task), syncH.SyncLibraries)
 		sync.POST("/users", syncH.SyncUsers)
 		sync.GET("/status", syncH.Status)
 		sync.POST("/importPlaybackBackup", tasksH.ImportBackup)
@@ -199,7 +201,7 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 		}
 		// Tasks
 		api.GET("/getTasks", tasksH.List)
-		api.POST("/runTask/:name", tasksH.Run)
+		api.POST("/runTask/:name", rejectWhenBusy(svcs.Task), tasksH.Run)
 		api.GET("/stopTask", configH.StopTask)
 		// Purge
 		api.DELETE("/item/purge", adminH.PurgeItem)
@@ -224,9 +226,21 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	return r
 }
 
+// rejectWhenBusy answers 409 to a manual task trigger while another task runs
+// or waits: only scheduled tasks queue up.
+func rejectWhenBusy(tasks *tasksvc.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if tasks.Busy() {
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "another task is already running, try again when it is finished"})
+			return
+		}
+		c.Next()
+	}
+}
+
 // metricsAuth enforces bearer-token auth on /metrics using the app's API keys.
 // The caller must send: Authorization: Bearer <api-key>
-// If no API keys are configured, the endpoint is public (bootstrapping convenience).
+// Without any configured key every request is refused.
 func metricsAuth(repos *repository.Container) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

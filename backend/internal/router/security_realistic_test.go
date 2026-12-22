@@ -114,6 +114,7 @@ type rsEnv struct {
 	repos *repository.Container
 	jf    *rsFakeJF
 	auth  *authsvc.Service
+	tasks *tasksvc.Service
 }
 
 // syncBuf is a goroutine-safe log sink.
@@ -160,7 +161,7 @@ func newRSEnv(t *testing.T) *rsEnv {
 		Sync:    syncsvc.New(repos, jellyfin.NewClient(jf.URL, rsJFAPIKey), hub),
 	}
 	r := New(svcs, repos, hub, db, appCfg, nil)
-	return &rsEnv{r: r, db: db, repos: repos, jf: jf, auth: a}
+	return &rsEnv{r: r, db: db, repos: repos, jf: jf, auth: a, tasks: svcs.Task}
 }
 
 func (e *rsEnv) req(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
