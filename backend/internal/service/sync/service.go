@@ -196,55 +196,63 @@ func (s *Service) SyncUsers(ctx context.Context) error {
 
 // SyncLibraries fetches libraries from Jellyfin, upserts them, archives removed ones.
 // Returns the list of active libraries for further item sync.
+//
+// The libraries are the server's virtual folders, not an administrator's home
+// screen: hiding or grouping a library there never archives it.
 func (s *Service) SyncLibraries(ctx context.Context) ([]models.JFLibrary, error) {
 	cfg, err := s.repos.Config.Get(ctx)
 	if err != nil || cfg.JFHost == nil {
 		return nil, fmt.Errorf("jellyfin host not configured")
 	}
 
-	// Use the first admin user to fetch libraries
-	users, err := s.client().GetUsers(ctx)
+	folders, err := s.client().GetVirtualFolders(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var adminId string
-	for _, u := range users {
-		if u.Policy.IsAdministrator {
-			adminId = u.Id
-			break
-		}
-	}
-	if adminId == "" && len(users) > 0 {
-		adminId = users[0].Id
-	}
-
-	libs, err := s.client().GetLibraries(ctx, adminId)
+	stored, err := s.repos.Library.ListAll(ctx)
 	if err != nil {
 		return nil, err
 	}
+	known := make(map[string]models.JFLibrary, len(stored))
+	for _, l := range stored {
+		known[repository.NormID(l.Id)] = l
+	}
 
-	mapped := make([]models.JFLibrary, len(libs))
-	ids := make([]string, len(libs))
-	for i, l := range libs {
-		id := l.ItemId
-		if id == "" {
-			id = l.Id
+	mapped := make([]models.JFLibrary, 0, len(folders))
+	ids := make([]string, 0, len(folders))
+	for _, f := range folders {
+		if f.ItemId == "" {
+			continue
 		}
-		primary := l.ImageTags["Primary"]
-		mapped[i] = models.JFLibrary{
-			Id:               id,
-			Name:             &l.Name,
-			ServerId:         &l.ServerId,
-			IsFolder:         &l.IsFolder,
-			Type:             &l.Type,
-			CollectionType:   &l.CollectionType,
-			ImageTagsPrimary: strPtr(primary),
+		// An existing row keeps its id and the fields a virtual folder does
+		// not carry (server, image).
+		lib, ok := known[repository.NormID(f.ItemId)]
+		if !ok {
+			folder, typ := true, "CollectionFolder"
+			lib = models.JFLibrary{Id: f.ItemId, IsFolder: &folder, Type: &typ}
 		}
-		ids[i] = id
+		name, collectionType := f.Name, f.CollectionType
+		if collectionType == "mixed" {
+			collectionType = ""
+		}
+		lib.Name, lib.CollectionType, lib.Archived = &name, &collectionType, false
+		mapped = append(mapped, lib)
+		ids = append(ids, lib.Id)
+	}
+	if len(mapped) == 0 {
+		s.log("WARNING: Jellyfin returned no library: nothing is archived.")
+		return mapped, nil
 	}
 
 	if err := s.repos.Library.Upsert(ctx, mapped); err != nil {
 		return nil, err
+	}
+	// Live TV and playlists are user views, never virtual folders: rows stored
+	// for them by earlier versions are left as they are.
+	for _, l := range stored {
+		if t := deref(l.CollectionType); t == "livetv" || t == "playlists" {
+			ids = append(ids, l.Id)
+		}
 	}
 	if err := s.repos.Library.ArchiveNotIn(ctx, ids); err != nil {
 		return nil, err

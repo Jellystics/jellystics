@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -61,13 +62,6 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, out any
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// GetLibraries returns all virtual folders for the given admin user.
-func (c *Client) GetLibraries(ctx context.Context, userId string) ([]Library, error) {
-	var res LibrariesResponse
-	err := c.get(ctx, fmt.Sprintf("/Users/%s/Views", userId), nil, &res)
-	return res.Items, err
-}
-
 // GetUsers returns all users.
 func (c *Client) GetUsers(ctx context.Context) ([]User, error) {
 	var users []User
@@ -87,17 +81,29 @@ func (c *Client) GetItems(ctx context.Context, params ItemsParams) (*ItemsRespon
 	if params.SortBy != "" {
 		q.Set("SortBy", params.SortBy)
 	}
+	if params.SortOrder != "" {
+		q.Set("SortOrder", params.SortOrder)
+	}
 
 	var res ItemsResponse
 	err := c.get(ctx, "/Items", q, &res)
 	return &res, err
 }
 
-// GetAllItems fetches all items of the given types from a library by paginating automatically.
+// ErrPartialList is returned, together with the items read, when a listing
+// cannot be trusted to be complete (no item list, an empty page before the
+// announced total, a total changing between pages, items listed twice):
+// nothing may be archived from it.
+var ErrPartialList = errors.New("jellyfin: incomplete item list")
+
+// GetAllItems fetches all items of the given types from a library by paginating
+// automatically, oldest additions first so items added meanwhile do not shift
+// the pages already read.
 func (c *Client) GetAllItems(ctx context.Context, libraryId string, types []string, fields []string) ([]Item, error) {
 	const pageSize = 500
 	var all []Item
-	start := 0
+	seen := map[string]bool{}
+	start, total, partial := 0, -1, false
 
 	for {
 		res, err := c.GetItems(ctx, ItemsParams{
@@ -106,17 +112,48 @@ func (c *Client) GetAllItems(ctx context.Context, libraryId string, types []stri
 			Fields:       fields,
 			StartIndex:   start,
 			Limit:        pageSize,
+			SortBy:       "DateCreated,SortName",
 		})
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, res.Items...)
+		if res.Items == nil || (total >= 0 && res.TotalRecordCount != total) {
+			partial = true
+		}
+		total = res.TotalRecordCount
+		for _, it := range res.Items {
+			if !seen[it.Id] {
+				seen[it.Id] = true
+				all = append(all, it)
+			}
+		}
 		start += len(res.Items)
-		if start >= res.TotalRecordCount {
+		if len(res.Items) == 0 || start >= total {
 			break
 		}
 	}
+	if partial || len(all) != total {
+		return all, fmt.Errorf("%w: got %d of %d", ErrPartialList, len(all), total)
+	}
 	return all, nil
+}
+
+// GetNewestItems returns the items of the given types most recently added under
+// a library. Unlike Items/Latest it neither groups episodes and tracks into
+// their series or album nor hides what a user already played.
+func (c *Client) GetNewestItems(ctx context.Context, libraryId string, types []string, fields []string, limit int) ([]Item, error) {
+	res, err := c.GetItems(ctx, ItemsParams{
+		ParentId:     libraryId,
+		IncludeTypes: types,
+		Fields:       fields,
+		Limit:        limit,
+		SortBy:       "DateCreated",
+		SortOrder:    "Descending",
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.Items, nil
 }
 
 // GetSessions returns currently active sessions.
@@ -156,7 +193,6 @@ func (c *Client) AuthenticateUser(ctx context.Context, username, password string
 	return &auth, nil
 }
 
-
 // ItemsParams controls GetItems / GetAllItems behaviour.
 type ItemsParams struct {
 	ParentId     string
@@ -165,6 +201,7 @@ type ItemsParams struct {
 	StartIndex   int
 	Limit        int
 	SortBy       string
+	SortOrder    string
 }
 
 // StandardFields are the Jellyfin item fields we always request.

@@ -60,12 +60,19 @@ func newMockJF(t *testing.T) *mockJF {
 		writeJSON(w, m.users)
 	})
 
-	// /Users/{id}/Views for GetLibraries.
-	mux.HandleFunc("/Users/", func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/Views") {
-			writeJSON(w, jellyfin.LibrariesResponse{Items: m.libraries})
-			return
+	mux.HandleFunc("/Library/VirtualFolders", func(w http.ResponseWriter, r *http.Request) {
+		out := []jellyfin.VirtualFolder{}
+		for _, l := range m.libraries {
+			id := l.ItemId
+			if id == "" {
+				id = l.Id
+			}
+			out = append(out, jellyfin.VirtualFolder{Name: l.Name, CollectionType: l.CollectionType, ItemId: id})
 		}
+		writeJSON(w, out)
+	})
+
+	mux.HandleFunc("/Users/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, jellyfin.ItemsResponse{})
 	})
 

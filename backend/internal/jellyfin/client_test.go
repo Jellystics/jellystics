@@ -51,28 +51,28 @@ func TestNewClient_NoTrailingSlash(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// GetLibraries — GET /Users/{userId}/Views
+// GetVirtualFolders — GET /Library/VirtualFolders
 // ---------------------------------------------------------------------------
 
-func TestGetLibraries_Success(t *testing.T) {
+func TestGetVirtualFolders_Success(t *testing.T) {
 	const apiKey = "secret-token"
 	var gotPath, gotToken, gotAccept string
 	c, _ := newTestClient(t, apiKey, func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotToken = tokenFromAuth(r.Header.Get("Authorization"))
 		gotAccept = r.Header.Get("Accept")
-		_, _ = w.Write([]byte(`{"Items":[
-			{"ItemId":"lib1","Id":"lib1","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies"},
-			{"ItemId":"lib2","Id":"lib2","Name":"Shows","CollectionType":"tvshows"}
-		]}`))
+		_, _ = w.Write([]byte(`[
+			{"ItemId":"lib1","Name":"Movies","CollectionType":"movies","Locations":["/media/movies"]},
+			{"ItemId":"lib2","Name":"Shows","CollectionType":"tvshows","Locations":[]}
+		]`))
 	})
 
-	libs, err := c.GetLibraries(context.Background(), "admin-123")
+	libs, err := c.GetVirtualFolders(context.Background())
 	if err != nil {
-		t.Fatalf("GetLibraries returned error: %v", err)
+		t.Fatalf("GetVirtualFolders returned error: %v", err)
 	}
-	if gotPath != "/Users/admin-123/Views" {
-		t.Errorf("path = %q, want /Users/admin-123/Views", gotPath)
+	if gotPath != "/Library/VirtualFolders" {
+		t.Errorf("path = %q, want /Library/VirtualFolders", gotPath)
 	}
 	if gotToken != apiKey {
 		t.Errorf("Token = %q, want %q", gotToken, apiKey)
@@ -83,19 +83,19 @@ func TestGetLibraries_Success(t *testing.T) {
 	if len(libs) != 2 {
 		t.Fatalf("len(libs) = %d, want 2", len(libs))
 	}
-	if libs[0].Name != "Movies" || libs[0].CollectionType != "movies" {
+	if libs[0].Name != "Movies" || libs[0].CollectionType != "movies" || len(libs[0].Locations) != 1 {
 		t.Errorf("libs[0] = %+v, unexpected", libs[0])
 	}
-	if libs[1].Id != "lib2" {
-		t.Errorf("libs[1].Id = %q, want lib2", libs[1].Id)
+	if libs[1].ItemId != "lib2" {
+		t.Errorf("libs[1].ItemId = %q, want lib2", libs[1].ItemId)
 	}
 }
 
-func TestGetLibraries_HTTPError(t *testing.T) {
+func TestGetVirtualFolders_HTTPError(t *testing.T) {
 	c, _ := newTestClient(t, "k", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
-	_, err := c.GetLibraries(context.Background(), "admin")
+	_, err := c.GetVirtualFolders(context.Background())
 	if err == nil {
 		t.Fatal("expected error for 500 status, got nil")
 	}
@@ -104,11 +104,11 @@ func TestGetLibraries_HTTPError(t *testing.T) {
 	}
 }
 
-func TestGetLibraries_MalformedJSON(t *testing.T) {
+func TestGetVirtualFolders_MalformedJSON(t *testing.T) {
 	c, _ := newTestClient(t, "k", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{not valid json`))
 	})
-	_, err := c.GetLibraries(context.Background(), "admin")
+	_, err := c.GetVirtualFolders(context.Background())
 	if err == nil {
 		t.Fatal("expected error for malformed JSON, got nil")
 	}

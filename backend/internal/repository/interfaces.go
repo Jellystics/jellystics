@@ -24,6 +24,8 @@ type UserRepository interface {
 type LibraryRepository interface {
 	Upsert(ctx context.Context, libs []models.JFLibrary) error
 	List(ctx context.Context) ([]models.JFLibrary, error)
+	// ListAll is List including archived libraries.
+	ListAll(ctx context.Context) ([]models.JFLibrary, error)
 	GetByID(ctx context.Context, id string) (*models.JFLibrary, error)
 	ArchiveNotIn(ctx context.Context, ids []string) error
 }

@@ -67,6 +67,11 @@ func (r *libraryRepo) List(ctx context.Context) ([]models.JFLibrary, error) {
 	return out, r.db.WithContext(ctx).Where("archived = false").Find(&out).Error
 }
 
+func (r *libraryRepo) ListAll(ctx context.Context) ([]models.JFLibrary, error) {
+	var out []models.JFLibrary
+	return out, r.db.WithContext(ctx).Find(&out).Error
+}
+
 func (r *libraryRepo) GetByID(ctx context.Context, id string) (*models.JFLibrary, error) {
 	var lib models.JFLibrary
 	err := r.db.WithContext(ctx).Where(`"Id" = ?`, id).First(&lib).Error

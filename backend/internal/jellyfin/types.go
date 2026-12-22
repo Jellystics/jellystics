@@ -29,6 +29,7 @@ type Item struct {
 	ImageBlurHashes   ImageBlurHashes `json:"ImageBlurHashes"`
 	BackdropImageTags []string        `json:"BackdropImageTags"`
 	ParentId          *string         `json:"ParentId"`
+	Path              *string         `json:"Path"`
 	// Series
 	SeriesId                *string  `json:"SeriesId"`
 	SeriesName              *string  `json:"SeriesName"`
@@ -140,11 +141,6 @@ type Library struct {
 	Type           string    `json:"Type"`
 	CollectionType string    `json:"CollectionType"`
 	ImageTags      ImageTags `json:"ImageTags"`
-}
-
-// LibrariesResponse wraps the Items list from /Users/Views.
-type LibrariesResponse struct {
-	Items []Library `json:"Items"`
 }
 
 // User is a Jellyfin user.
