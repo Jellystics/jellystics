@@ -5,7 +5,7 @@ import { Upload } from 'lucide-react'
 import { Badge, Button, Card, CardBody, CardHeader, EmptyState, ErrorState, Field, Input, Skeleton, Switch, toast } from '@/ui'
 import { ApiError, apiFetch } from '@/lib/api'
 import { useSocketEvent } from '@/lib/socket'
-import { asArray, enc, errorMessage, formatDateTime, uploadFile } from '../net'
+import { asArray, enc, errorMessage, formatDateTime, oneDecimal, uploadFile } from '../net'
 import styles from '../SettingsPage.module.css'
 
 interface Task { name: string; displayName: string; running: boolean; lastRun?: string | null }
@@ -78,7 +78,7 @@ function TaskRow({ task, cfg, onRun }: { task: Task; cfg?: TaskCfg; onRun: () =>
 }
 
 function ImportCard() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const ref = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const imp = useMutation({
@@ -94,7 +94,7 @@ function ImportCard() {
           onChange={(e) => { setFile(e.target.files?.[0] ?? null); e.target.value = '' }} />
         <div className={styles.row}>
           <Button onClick={() => ref.current?.click()} disabled={imp.isPending}>{t('app.settings.action.chooseFile')}</Button>
-          {file && <span className={styles.meta}>{file.name} ({(file.size / 1024).toFixed(1)} KB)</span>}
+          {file && <span className={styles.meta}>{file.name} ({oneDecimal(file.size / 1024, i18n.resolvedLanguage || 'fr')} {t('app.settings.backup.kb')})</span>}
           <Button variant="primary" icon={<Upload size={16} strokeWidth={1.6} />} disabled={!file || imp.isPending} onClick={() => imp.mutate()}>{t('app.settings.tasks.import')}</Button>
         </div>
       </CardBody>

@@ -156,6 +156,12 @@ it('SessionTimeline draws one bar per span', () => {
   expect(screen.getByText('Léa')).toBeInTheDocument()
 })
 
+it('SessionTimeline rounds to whole minutes without printing minute 60', () => {
+  const { container } = render(<SessionTimeline fromHour={18} toHour={24} rows={[{ user: 'Léa', spans: [{ start: 20 + 59.6 / 60, end: 22 + 5 / 60, type: 'series', label: 'S2É4' }] }]} />)
+  fireEvent.mouseMove(container.querySelector('[data-hit]')!, { clientX: 1, clientY: 1 })
+  expect(screen.getByRole('tooltip')).toHaveTextContent('21 h00 → 22 h05')
+})
+
 it('SmallMultiples: one chart per item on a shared scale', () => {
   const small = Array.from({ length: 24 }, () => 2), big = Array.from({ length: 24 }, () => 10)
   render(<SmallMultiples items={[{ name: 'Léa', color: 'red', values: small }, { name: 'Tom', color: 'blue', values: big }]} />)

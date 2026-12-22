@@ -16,7 +16,8 @@ export function SessionTimeline({ fromHour, toHour, rows }: { fromHour: number; 
   const lw = Math.min(Math.round(width * 0.35), Math.max(60, longest * 7 + 16)), rh = 26, top = 18, height = top + rows.length * rh + 6
   const range = Math.max(1, toHour - fromHour)
   const x = (h: number) => lw + ((Math.min(toHour, Math.max(fromHour, h)) - fromHour) / range) * (width - lw - 8)
-  const hm = (h: number) => `${f.hour(Math.floor(h) % 24)}${String(Math.round((h % 1) * 60)).padStart(2, '0')}`
+  // Round to whole minutes first, so 20:59.6 reads 21:00 rather than "20 h60".
+  const hm = (h: number) => { const min = Math.round(h * 60); return `${f.hour(Math.floor(min / 60) % 24)}${String(min % 60).padStart(2, '0')}` }
 
   return (
     <div className={styles.chart} ref={ref}>

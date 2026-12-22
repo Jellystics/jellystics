@@ -133,6 +133,7 @@ it('backup: creates, downloads with Authorization, restores and deletes behind c
   }
   renderSection('backup')
   expect(await screen.findByText('b1.json')).toBeInTheDocument()
+  expect(screen.getByText('2,0 app.settings.backup.kb')).toBeInTheDocument() // the UI language is French here
   await userEvent.click(screen.getByRole('button', { name: 'app.settings.backup.create' }))
   await waitFor(() => expect(hit('GET', '/backup/beginBackup')).toHaveLength(1))
 

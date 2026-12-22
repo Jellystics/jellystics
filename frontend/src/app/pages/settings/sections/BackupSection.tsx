@@ -5,7 +5,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { Download, MoreVertical, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { Button, Card, CardBody, CardHeader, ConfirmDialog, DataTable, EmptyState, ErrorState, Field, Input, Menu, toast } from '@/ui'
 import { apiFetch } from '@/lib/api'
-import { asArray, downloadAuthed, enc, errorMessage, uploadFile } from '../net'
+import { asArray, downloadAuthed, enc, errorMessage, oneDecimal, uploadFile } from '../net'
 import styles from '../SettingsPage.module.css'
 
 interface BackupRaw { name: string; size: number; datecreated: string }
@@ -80,7 +80,10 @@ export function BackupSection() {
   const rows = asArray<BackupRaw>(files.data)
   const fmt = new Intl.DateTimeFormat(i18n.resolvedLanguage || 'fr', { dateStyle: 'medium', timeStyle: 'short' })
   const date = (s: string) => { const d = new Date(s); return Number.isNaN(d.getTime()) ? s : fmt.format(d) }
-  const size = (b: number) => b >= 1048576 ? `${(b / 1048576).toFixed(1)} ${t('app.settings.backup.mb')}` : `${(b / 1024).toFixed(1)} ${t('app.settings.backup.kb')}`
+  const size = (b: number) => {
+    const lang = i18n.resolvedLanguage || 'fr'
+    return b >= 1048576 ? `${oneDecimal(b / 1048576, lang)} ${t('app.settings.backup.mb')}` : `${oneDecimal(b / 1024, lang)} ${t('app.settings.backup.kb')}`
+  }
 
   const columns: ColumnDef<BackupRaw>[] = [
     { id: 'name', header: t('app.settings.backup.name'), cell: ({ row }) => <span className={styles.mono}>{row.original.name}</span> },

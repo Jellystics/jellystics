@@ -41,6 +41,11 @@ export const enc = encodeURIComponent
 /** Array-or-empty guard: the backend (and mocks) sometimes answer null or an object. */
 export function asArray<T>(v: unknown): T[] { return Array.isArray(v) ? (v as T[]) : [] }
 
+/** One decimal in the locale's notation ("2,0" in French). */
+export function oneDecimal(n: number, locale: string): string {
+  return new Intl.NumberFormat(locale || 'fr', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n)
+}
+
 /** Locale date-time, or the raw string when it does not parse. */
 export function formatDateTime(s: string, locale: string): string {
   const d = new Date(s)
