@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/config"
@@ -23,6 +24,15 @@ import (
 // device removed in the dashboard, user disabled or demoted) therefore ends
 // the Jellystics session within this delay.
 const revalidateEvery = 5 * time.Minute
+
+const (
+	// revalidateTimeout bounds the Jellyfin calls of one session check: every
+	// request of that session waits for it.
+	revalidateTimeout = 5 * time.Second
+	// revalidateBackoff is how long a session that could not be checked is
+	// served before Jellyfin is asked again.
+	revalidateBackoff = time.Minute
+)
 
 var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
@@ -43,6 +53,10 @@ type Service struct {
 	// revalidate collapses the concurrent Jellyfin checks of one session: a
 	// dashboard fires a dozen queries at once when the window expires.
 	revalidate singleflight.Group
+
+	mu sync.Mutex
+	// retryAt holds, per session, when an inconclusive check may be retried.
+	retryAt map[string]time.Time
 }
 
 func New(repos *repository.Container, jf *jellyfin.Client, cfg *config.Config) *Service {
@@ -196,11 +210,63 @@ func (s *Service) Authenticate(ctx context.Context, tokenStr string) (*Claims, e
 		return nil, ErrAuthUnavailable
 	}
 
-	if s.now().Sub(sess.LastValidatedAt) < revalidateEvery {
-		if s.now().Sub(sess.LastSeenAt) > time.Minute {
-			_ = s.repos.AuthSession.Touch(ctx, sess.Id, false, s.now())
+	if s.now().Sub(sess.LastSeenAt) > time.Minute {
+		_ = s.repos.AuthSession.Touch(ctx, sess.Id, false, s.now())
+	}
+	name, err := s.revalidateIfStale(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	if name != "" {
+		claims.UserName = name
+	}
+	return claims, nil
+}
+
+// SessionActive reports whether the login session still exists and, once its
+// validation window expired, still belongs to a Jellyfin administrator. It is
+// for work done on behalf of a session without a request (push notifications),
+// so it does not count as activity of that session. Like Authenticate, it keeps
+// a session that Jellyfin cannot be asked about.
+func (s *Service) SessionActive(ctx context.Context, sessionId string) bool {
+	sess, err := s.repos.AuthSession.Get(ctx, sessionId)
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			log.Printf("[auth] cannot load session: %v", err)
 		}
-		return claims, nil
+		return false
+	}
+	_, err = s.revalidateIfStale(ctx, sess)
+	return err == nil
+}
+
+// backingOff reports whether the last check of the session was inconclusive
+// less than revalidateBackoff ago.
+func (s *Service) backingOff(sessionId string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.retryAt[sessionId]
+	if ok && !s.now().Before(until) {
+		delete(s.retryAt, sessionId)
+		return false
+	}
+	return ok
+}
+
+func (s *Service) backOff(sessionId string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.retryAt == nil {
+		s.retryAt = map[string]time.Time{}
+	}
+	s.retryAt[sessionId] = s.now().Add(revalidateBackoff)
+}
+
+// revalidateIfStale re-checks sess against Jellyfin once its validation window
+// expired. It returns the current user name when Jellyfin gave one.
+func (s *Service) revalidateIfStale(ctx context.Context, sess *models.AuthSession) (string, error) {
+	if s.now().Sub(sess.LastValidatedAt) < revalidateEvery || s.backingOff(sess.Id) {
+		return "", nil
 	}
 
 	// Shared by every waiting request: one of them going away must not cancel
@@ -214,18 +280,16 @@ func (s *Service) Authenticate(ctx context.Context, tokenStr string) (*Claims, e
 		switch {
 		case errors.Is(gerr, gorm.ErrRecordNotFound):
 			return "", ErrSessionExpired
-		case gerr == nil && s.now().Sub(cur.LastValidatedAt) < revalidateEvery:
+		case gerr == nil && s.now().Sub(cur.LastValidatedAt) < revalidateEvery, s.backingOff(sess.Id):
 			return "", nil
 		}
 		return s.revalidateSession(shared, sess)
 	})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if name, _ := v.(string); name != "" {
-		claims.UserName = name
-	}
-	return claims, nil
+	name, _ := v.(string)
+	return name, nil
 }
 
 // revalidateSession checks the session's Jellyfin token and returns the
@@ -236,7 +300,9 @@ func (s *Service) revalidateSession(ctx context.Context, sess *models.AuthSessio
 		return "", nil
 	}
 	dev := jellyfin.DeviceInfo{DeviceId: sess.DeviceId, DeviceName: sess.DeviceName}
-	me, err := jf.GetMe(ctx, sess.JFToken, dev)
+	jctx, cancel := context.WithTimeout(ctx, revalidateTimeout)
+	defer cancel()
+	me, err := jf.GetMe(jctx, sess.JFToken, dev)
 	switch {
 	case errors.Is(err, jellyfin.ErrUnauthorized):
 		_ = s.repos.AuthSession.Delete(ctx, sess.Id)
@@ -245,6 +311,7 @@ func (s *Service) revalidateSession(ctx context.Context, sess *models.AuthSessio
 		return "", s.checkForbidden(ctx, sess)
 	case err != nil:
 		log.Printf("[auth] cannot reach Jellyfin to revalidate session: %v", err)
+		s.backOff(sess.Id)
 		return "", nil
 	case !me.Policy.IsAdministrator || !sameId(me.Id, sess.UserId):
 		_ = s.repos.AuthSession.Delete(ctx, sess.Id)
@@ -258,22 +325,27 @@ func (s *Service) revalidateSession(ctx context.Context, sess *models.AuthSessio
 // disabled user, but a reverse proxy or WAF in front of Jellyfin can too, so
 // the user is looked up with the server API key: the session ends only when
 // the user is gone, disabled or no longer admin. When that cannot be checked
-// the session is kept and retried at the next window.
+// the session is kept and retried after revalidateBackoff.
 func (s *Service) checkForbidden(ctx context.Context, sess *models.AuthSession) error {
 	cfg, err := s.repos.Config.Get(ctx)
 	if err != nil || cfg.JFHost == nil || cfg.JFApiKey == nil || *cfg.JFApiKey == "" {
 		log.Printf("[auth] Jellyfin answered 403 to a session check, keeping the session (no API key to confirm)")
+		s.backOff(sess.Id)
 		return nil
 	}
-	users, err := jellyfin.NewClient(*cfg.JFHost, *cfg.JFApiKey).GetUsers(ctx)
+	jctx, cancel := context.WithTimeout(ctx, revalidateTimeout)
+	defer cancel()
+	users, err := jellyfin.NewClient(*cfg.JFHost, *cfg.JFApiKey).GetUsers(jctx)
 	if err != nil {
 		log.Printf("[auth] Jellyfin answered 403 to a session check, keeping the session: %v", err)
+		s.backOff(sess.Id)
 		return nil
 	}
 	for _, u := range users {
 		if sameId(u.Id, sess.UserId) {
 			if u.Policy.IsAdministrator && !u.Policy.IsDisabled {
 				log.Printf("[auth] Jellyfin answered 403 to a session check but the user is an active admin, keeping the session")
+				_ = s.repos.AuthSession.Touch(ctx, sess.Id, true, s.now())
 				return nil
 			}
 			break

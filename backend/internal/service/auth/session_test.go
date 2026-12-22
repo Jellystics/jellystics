@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -345,5 +346,58 @@ func TestAuthenticate_RevalidatesOncePerWindow(t *testing.T) {
 		if got != window {
 			t.Errorf("after window %d: Jellyfin asked %d times, want %d", window, got, window)
 		}
+	}
+}
+
+// A Jellyfin that cannot answer is not asked again by every request.
+func TestAuthenticate_BacksOffWhileJellyfinCannotAnswer(t *testing.T) {
+	svc, fj, clock := setup(t)
+	ctx := context.Background()
+	tok, err := svc.Login(ctx, "alice", "good", "d1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(slow.Close)
+	cfg, err := svc.repos.Config.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := *cfg.JFHost
+	cfg.JFHost = &slow.URL
+	if err := svc.repos.Config.Save(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	*clock = clock.Add(revalidateEvery + time.Second)
+	for range 4 {
+		if _, err := svc.Authenticate(ctx, tok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("Jellyfin asked %d times within the back-off, want 1", n)
+	}
+	*clock = clock.Add(revalidateBackoff)
+	if _, err := svc.Authenticate(ctx, tok); err != nil {
+		t.Fatal(err)
+	}
+	if n := calls.Load(); n != 2 {
+		t.Errorf("Jellyfin asked %d times after the back-off, want 2", n)
+	}
+
+	// Once Jellyfin answers again, a revoked token is still caught.
+	cfg.JFHost = &good
+	if err := svc.repos.Config.Save(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	delete(fj.tokens, "tok-alice")
+	*clock = clock.Add(revalidateBackoff)
+	if _, err := svc.Authenticate(ctx, tok); !errors.Is(err, ErrSessionExpired) {
+		t.Errorf("revoked token: %v", err)
 	}
 }
