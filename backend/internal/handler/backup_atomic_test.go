@@ -334,6 +334,13 @@ func normalized(t *testing.T, name string) map[string][]string {
 
 func seedCatalogExtras(t *testing.T, e *rbEnv) {
 	t.Helper()
+	// Music catalog and plugin history.
+	e.db.Create(&models.JFMusicArtist{Id: "ar1", LibraryId: str("lib-music"), Name: str("Artist")})
+	e.db.Create(&models.JFMusicTrack{Id: "tr-gone", LibraryId: str("lib-music"), ArtistId: str("ar1"), Name: str("Deleted track"), Genres: datatypes.JSON(`["Jazz"]`), Archived: true})
+	at := time.Date(2026, 3, 1, 10, 0, 0, 123456000, time.UTC)
+	e.db.Create(&models.JFLibraryEvent{Id: "ev1", Kind: "removed", At: at, ItemId: str("tr-gone"), Version: 4})
+	e.db.Create(&models.JFUserDataEvent{Id: "ud1", At: at, UserId: str("u1"), ItemId: str("m1"), Kind: "played", Version: 5})
+	e.db.Create(&models.JFUserLogin{Id: "lg1", At: at, UserId: str("u1"), Success: true, Version: 6})
 	e.db.Create(&models.JFLibrary{Id: "lib-old", Name: str("Old"), Archived: true})
 	e.db.Create(&models.JFLibraryItem{Id: "gone", Name: str("Deleted movie"), ParentId: str("lib-old"), Type: str("Movie"), Archived: true})
 	e.db.Create(&models.JFLibraryItem{Id: "gone-series", Name: str("Deleted show"), ParentId: str("lib-old"), Type: str("Series"), Archived: true})
@@ -369,8 +376,8 @@ func TestRealistic_Backup_BackupRestoreBackupIsEquivalent(t *testing.T) {
 		t.Fatal("second backup reused the first file")
 	}
 	a, b2 := normalized(t, first), normalized(t, second)
-	if len(a) != 8 {
-		t.Errorf("first backup has %d tables, want 8: %v", len(a), keys(a))
+	if len(a) != 13 {
+		t.Errorf("first backup has %d tables, want 13: %v", len(a), keys(a))
 	}
 	for tb, rows := range a {
 		if len(rows) != len(b2[tb]) {
@@ -384,7 +391,8 @@ func TestRealistic_Backup_BackupRestoreBackupIsEquivalent(t *testing.T) {
 			}
 		}
 	}
-	for _, tb := range []string{"jf_users", "jf_libraries", "jf_library_items", "jf_library_seasons", "jf_library_episodes", "jf_item_info", "jf_playback_activity", "jf_playback_reporting_plugin_data"} {
+	for _, tb := range []string{"jf_users", "jf_libraries", "jf_library_items", "jf_library_seasons", "jf_library_episodes", "jf_item_info", "jf_playback_activity", "jf_playback_reporting_plugin_data",
+		"jf_music_artists", "jf_music_tracks", "jf_library_events", "jf_user_data_events", "jf_user_logins"} {
 		if src.digest(tb) != dst.digest(tb) {
 			t.Errorf("%s: %d rows in source, %d after restore", tb, src.count(tb), dst.count(tb))
 		}

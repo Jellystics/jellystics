@@ -42,7 +42,7 @@ const trackerOverlapSlack = "interval '10 seconds'"
 // is skipped (one play = one row); others are inserted. Only rows existing
 // before the restore are compared, so an empty database gets the whole
 // backup.
-func (r *playbackRepo) RestorePlays(ctx context.Context, rows []models.JFPlaybackActivity) (restored, skipped int, err error) {
+func (r *playbackRepo) RestorePlays(ctx context.Context, rows []models.JFPlaybackActivity, stopDated ...string) (restored, skipped int, err error) {
 	if len(rows) == 0 {
 		return 0, 0, nil
 	}
@@ -85,6 +85,13 @@ func (r *playbackRepo) RestorePlays(ctx context.Context, rows []models.JFPlaybac
 			return del.Error
 		}
 		skipped = int(del.RowsAffected)
+		if len(stopDated) > 0 {
+			n, err := dropEndedPlays(tx, tmp, stopDated)
+			if err != nil {
+				return err
+			}
+			skipped += n
+		}
 		ins := tx.Exec(`INSERT INTO jf_playback_activity SELECT t.* FROM ` + tmp + ` t
 			ON CONFLICT ("Id") DO UPDATE SET ` + strings.Join(upsertSet(false), ", "))
 		if ins.Error != nil {
@@ -94,6 +101,23 @@ func (r *playbackRepo) RestorePlays(ctx context.Context, rows []models.JFPlaybac
 		return nil
 	})
 	return restored, skipped, err
+}
+
+// dropEndedPlays removes from tmp the new rows among ids that end like a play
+// of another source. They have no ItemId yet (BackfillTracking sets it).
+func dropEndedPlays(tx *gorm.DB, tmp string, ids []string) (int, error) {
+	b, err := json.Marshal(ids)
+	if err != nil {
+		return 0, err
+	}
+	del := tx.Exec(`
+		DELETE FROM `+tmp+` t
+		WHERE t."Id" IN (SELECT jsonb_array_elements_text(CAST(? AS jsonb)))
+		  AND NOT EXISTS (SELECT 1 FROM jf_playback_activity x WHERE x."Id" = t."Id")
+		  AND EXISTS (SELECT 1 FROM jf_playback_activity a WHERE a.source IS DISTINCT FROM t.source AND `+
+		SamePlayCond(`a."UserId"`, `a."ItemId"`, `a."EndedAt"`, `a."PlaybackDuration"`,
+			`t."UserId"`, `COALESCE(t."ItemId", t."EpisodeId", t."NowPlayingItemId")`, `t."EndedAt"`, `t."PlaybackDuration"`)+`)`, string(b))
+	return int(del.RowsAffected), del.Error
 }
 
 // upsertSet is the ON CONFLICT update list of playbackUpsertColumns;

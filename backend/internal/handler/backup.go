@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/Jellystics/Jellystics/internal/ws"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 const backupDir = "./data/backups"
@@ -102,37 +104,7 @@ func (h *BackupHandler) finishLogEntry(ctx context.Context, name, logID, startTi
 
 // GET /backup/files
 func (h *BackupHandler) List(c *gin.Context) {
-	entries, err := os.ReadDir(backupDir)
-	if err != nil {
-		c.JSON(http.StatusOK, []any{})
-		return
-	}
-
-	type fileInfo struct {
-		Name        string `json:"name"`
-		Size        int64  `json:"size"`
-		DateCreated string `json:"datecreated"`
-	}
-
-	var files []fileInfo
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		files = append(files, fileInfo{
-			Name:        e.Name(),
-			Size:        info.Size(),
-			DateCreated: info.ModTime().UTC().Format(time.RFC3339),
-		})
-	}
-	if files == nil {
-		files = []fileInfo{}
-	}
-	c.JSON(http.StatusOK, files)
+	c.JSON(http.StatusOK, listBackupFiles())
 }
 
 // GET /backup/beginBackup
@@ -168,8 +140,14 @@ func createBackupFile(ctx context.Context, repos *repository.Container) (string,
 	// missing are exported too, with their archived flag unchanged, so
 	// backup + restore on an empty database gives back the same rows. The UI
 	// List* methods hide those rows, hence the dedicated BackupCatalog.
+	// The tables of the "ExcludedTables" setting are left out.
 	backupData := []map[string]any{}
+	var excluded map[string]bool
 	err := repos.Snapshot(ctx, func(view *repository.Container) error {
+		var err error
+		if excluded, err = excludedBackupTables(ctx, view); err != nil {
+			return err
+		}
 		cat, err := view.BackupCatalog(ctx)
 		if err != nil {
 			return err
@@ -202,6 +180,11 @@ func createBackupFile(ctx context.Context, repos *repository.Container) (string,
 			map[string]any{"jf_library_items": cat.Items},
 			map[string]any{"jf_library_seasons": cat.Seasons},
 			map[string]any{"jf_library_episodes": cat.Episodes},
+			map[string]any{"jf_music_artists": cat.MusicArtists},
+			map[string]any{"jf_music_tracks": cat.MusicTracks},
+			map[string]any{"jf_library_events": cat.LibraryEvents},
+			map[string]any{"jf_user_data_events": cat.UserDataEvents},
+			map[string]any{"jf_user_logins": cat.UserLogins},
 			map[string]any{"jf_users": users},
 			map[string]any{"jf_playback_activity": activities},
 			map[string]any{"jf_playback_reporting_plugin_data": pluginData},
@@ -213,8 +196,20 @@ func createBackupFile(ctx context.Context, repos *repository.Container) (string,
 		return "", err
 	}
 
+	backupData = slices.DeleteFunc(backupData, func(table map[string]any) bool {
+		for name := range table {
+			return excluded[name]
+		}
+		return false
+	})
+	if len(backupData) == 0 {
+		return "", errors.New("every table is excluded from backups")
+	}
+
+	backupNameMu.Lock()
+	defer backupNameMu.Unlock()
 	// Build file name matching old backend format: "backup_YYYY-MM-DD HH-mm-ss.json"
-	name := fmt.Sprintf("backup_%s.json", time.Now().Local().Format("2006-01-02 15-04-05"))
+	name := freeBackupName(fmt.Sprintf("backup_%s.json", time.Now().Local().Format("2006-01-02 15-04-05")))
 	path := filepath.Join(backupDir, name)
 
 	envelope := map[string]any{
@@ -229,6 +224,28 @@ func createBackupFile(ctx context.Context, repos *repository.Container) (string,
 	pruneOldBackups()
 
 	return name, nil
+}
+
+// excludedBackupTables is the "ExcludedTables" setting.
+func excludedBackupTables(ctx context.Context, repos *repository.Container) (map[string]bool, error) {
+	cfg, err := repos.Config.Get(ctx)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the settings: %w", err)
+	}
+	var st struct{ ExcludedTables []any }
+	if len(cfg.Settings) > 0 {
+		_ = json.Unmarshal(cfg.Settings, &st)
+	}
+	out := map[string]bool{}
+	for _, v := range st.ExcludedTables {
+		if name, ok := v.(string); ok {
+			out[name] = true
+		}
+	}
+	return out, nil
 }
 
 // writeBackupFile encodes v to path+".tmp" and renames it into place only once
@@ -313,6 +330,13 @@ type restorePlan struct {
 	itemInfo []models.JFItemInfo
 	plugin   []models.JFPluginData
 	plays    []models.JFPlaybackActivity
+	// stopDated names the plays dated from their stop time (Jellystat backups).
+	stopDated      []string
+	artists        []models.JFMusicArtist
+	tracks         []models.JFMusicTrack
+	libraryEvents  []models.JFLibraryEvent
+	userDataEvents []models.JFUserDataEvent
+	logins         []models.JFUserLogin
 	// unknown counts rows of tables this version does not restore (legacy
 	// tables); they are reported but not inserted.
 	unknown map[string]int
@@ -395,6 +419,31 @@ func (p *restorePlan) add(table string, raw json.RawMessage) error {
 		rows, err = decodeRows[models.JFLibraryEpisode](table, raw)
 		p.episodes = append(p.episodes, rows...)
 		appendRows(true)
+	case "jf_music_artists":
+		var rows []models.JFMusicArtist
+		rows, err = decodeRows[models.JFMusicArtist](table, raw)
+		p.artists = append(p.artists, rows...)
+		appendRows(true)
+	case "jf_music_tracks":
+		var rows []models.JFMusicTrack
+		rows, err = decodeRows[models.JFMusicTrack](table, raw)
+		p.tracks = append(p.tracks, rows...)
+		appendRows(true)
+	case "jf_library_events":
+		var rows []models.JFLibraryEvent
+		rows, err = decodeRows[models.JFLibraryEvent](table, raw)
+		p.libraryEvents = append(p.libraryEvents, rows...)
+		appendRows(true)
+	case "jf_user_data_events":
+		var rows []models.JFUserDataEvent
+		rows, err = decodeRows[models.JFUserDataEvent](table, raw)
+		p.userDataEvents = append(p.userDataEvents, rows...)
+		appendRows(true)
+	case "jf_user_logins":
+		var rows []models.JFUserLogin
+		rows, err = decodeRows[models.JFUserLogin](table, raw)
+		p.logins = append(p.logins, rows...)
+		appendRows(true)
 	case "jf_item_info":
 		var rows []models.JFItemInfo
 		rows, err = decodeRows[models.JFItemInfo](table, raw)
@@ -434,6 +483,7 @@ func parseBackup(data []byte) (*restorePlan, error) {
 		return nil, invalidf("backup file is empty")
 	}
 	var tables []map[string]json.RawMessage
+	nodeFormat := trimmed[0] == '[' // Jellystat and early Jellystics backups
 	switch trimmed[0] {
 	case '{':
 		var envelope struct {
@@ -496,6 +546,14 @@ func parseBackup(data []byte) (*restorePlan, error) {
 			if err := plan.add(name, raw); err != nil {
 				return nil, err
 			}
+			if nodeFormat && name == "jf_playback_activity" {
+				rows, err := decodeRows[models.JFPlaybackActivity](name, raw)
+				if err != nil {
+					return nil, err
+				}
+				first := len(plan.plays) - len(rows)
+				plan.stopDated = append(plan.stopDated, dateFromStopTime(raw, plan.plays[first:])...)
+			}
 		}
 	}
 	if len(plan.known) == 0 {
@@ -508,6 +566,11 @@ func parseBackup(data []byte) (*restorePlan, error) {
 	plan.episodes = lastWins(plan.episodes, func(r models.JFLibraryEpisode) string { return r.Id })
 	plan.itemInfo = lastWins(plan.itemInfo, func(r models.JFItemInfo) string { return r.Id })
 	plan.plugin = lastWins(plan.plugin, func(r models.JFPluginData) string { return r.RowId })
+	plan.artists = lastWins(plan.artists, func(r models.JFMusicArtist) string { return r.Id })
+	plan.tracks = lastWins(plan.tracks, func(r models.JFMusicTrack) string { return r.Id })
+	plan.libraryEvents = lastWins(plan.libraryEvents, func(r models.JFLibraryEvent) string { return r.Id })
+	plan.userDataEvents = lastWins(plan.userDataEvents, func(r models.JFUserDataEvent) string { return r.Id })
+	plan.logins = lastWins(plan.logins, func(r models.JFUserLogin) string { return r.Id })
 	for i := range plan.plays {
 		if plan.plays[i].Source == "" {
 			plan.plays[i].Source = "restore"
@@ -552,16 +615,31 @@ func (p *restorePlan) apply(ctx context.Context, repos *repository.Container, lo
 		if err := step("jf_library_episodes", len(p.episodes), func() error { return tx.Episode.Upsert(ctx, p.episodes) }); err != nil {
 			return err
 		}
+		if err := step("jf_music_artists", len(p.artists), func() error { return tx.MusicArtist.Upsert(ctx, p.artists) }); err != nil {
+			return err
+		}
+		if err := step("jf_music_tracks", len(p.tracks), func() error { return tx.MusicTrack.Upsert(ctx, p.tracks) }); err != nil {
+			return err
+		}
 		if err := step("jf_item_info", len(p.itemInfo), func() error { return tx.ItemInfo.Upsert(ctx, p.itemInfo) }); err != nil {
 			return err
 		}
 		if err := step("jf_playback_reporting_plugin_data", len(p.plugin), func() error { return tx.PluginData.Upsert(ctx, p.plugin) }); err != nil {
 			return err
 		}
+		if err := step("jf_library_events", len(p.libraryEvents), func() error { return tx.PluginSync.UpsertLibraryEvents(ctx, p.libraryEvents) }); err != nil {
+			return err
+		}
+		if err := step("jf_user_data_events", len(p.userDataEvents), func() error { return tx.PluginSync.UpsertUserDataEvents(ctx, p.userDataEvents) }); err != nil {
+			return err
+		}
+		if err := step("jf_user_logins", len(p.logins), func() error { return tx.PluginSync.UpsertLogins(ctx, p.logins) }); err != nil {
+			return err
+		}
 		if !p.known["jf_playback_activity"] {
 			return nil
 		}
-		n, skipped, err := tx.Playback.RestorePlays(ctx, p.plays)
+		n, skipped, err := tx.Playback.RestorePlays(ctx, p.plays, p.stopDated...)
 		if err != nil {
 			return fmt.Errorf("failed to restore table jf_playback_activity: %w", err)
 		}
@@ -605,24 +683,20 @@ func restoreErrorStatus(err error) int {
 // validated and decoded first, then written in a single transaction: a failed
 // restore leaves the database exactly as it was.
 func (h *BackupHandler) Restore(c *gin.Context) {
-	filename := filepath.Base(c.Param("filename"))
-	if !strings.HasSuffix(filename, ".json") {
+	filename, ok := backupName(c.Param("filename"))
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid file name"})
 		return
 	}
-	path := filepath.Join(backupDir, filename)
-	isImport := false
+	path, ok := findBackupFile(filename)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "backup file not found"})
+		return
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		// Try import directory (uploaded-for-restore files)
-		importPath := filepath.Join(importDir, filename)
-		data, err = os.ReadFile(importPath)
-		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "backup file not found"})
-			return
-		}
-		path = importPath
-		isImport = true
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to read the backup file"})
+		return
 	}
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), restoreTimeout)
@@ -683,9 +757,6 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 		ResetStatsCaches()
 		h.emitLog("Refreshing stats views...")
 		_ = h.repos.Stats.RefreshViews(bgCtx)
-		if isImport {
-			_ = os.Remove(path)
-		}
 		h.finishLogEntry(bgCtx, "Import JSON Backup", logID, startTime, time.Since(restoreStart), nil)
 		h.emitLog("Restore complete.")
 	}()
@@ -757,13 +828,13 @@ func unmarshalBackupRows(rawRows json.RawMessage, target any) error {
 
 // DELETE /backup/files/:name
 func (h *BackupHandler) Delete(c *gin.Context) {
-	name := filepath.Base(c.Param("name"))
-	if !strings.HasSuffix(name, ".json") {
+	name, ok := backupName(c.Param("name"))
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid file name"})
 		return
 	}
-	path := filepath.Join(backupDir, name)
-	if err := os.Remove(path); err != nil {
+	path, ok := findBackupFile(name)
+	if !ok || os.Remove(path) != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
 		return
 	}
@@ -772,13 +843,13 @@ func (h *BackupHandler) Delete(c *gin.Context) {
 
 // GET /backup/files/:name  (public – download link from browser)
 func (h *BackupHandler) Download(c *gin.Context) {
-	name := filepath.Base(c.Param("name"))
-	if !strings.HasSuffix(name, ".json") {
+	name, ok := backupName(c.Param("name"))
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid file name"})
 		return
 	}
-	path := filepath.Join(backupDir, name)
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	path, ok := findBackupFile(name)
+	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
 		return
 	}
@@ -787,7 +858,8 @@ func (h *BackupHandler) Download(c *gin.Context) {
 }
 
 // POST /backup/upload
-// Accepts a multipart file upload and saves it to the backup directory.
+// Accepts a multipart file upload and saves it to the import directory. An
+// upload never replaces an existing file: it is renamed "name (n).json".
 func (h *BackupHandler) Upload(c *gin.Context) {
 	file, err := c.FormFile("file")
 	if err != nil {
@@ -795,8 +867,8 @@ func (h *BackupHandler) Upload(c *gin.Context) {
 		return
 	}
 
-	filename := filepath.Base(file.Filename)
-	if !strings.HasSuffix(filename, ".json") {
+	filename, ok := backupName(file.Filename)
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "only .json files are accepted"})
 		return
 	}
@@ -808,25 +880,40 @@ func (h *BackupHandler) Upload(c *gin.Context) {
 	}
 	defer src.Close()
 
-	if err := os.MkdirAll(importDir, 0o755); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create import directory"})
-		return
-	}
-	destPath := filepath.Join(importDir, filename)
-	dst, err := os.Create(destPath)
+	name, err := saveUpload(src, filename)
 	if err != nil {
+		log.Printf("[backup] upload %q: %v", filename, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save file"})
-		return
-	}
-	defer dst.Close()
-
-	if _, err := io.Copy(dst, src); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to write file"})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"fileName": filename,
-		"filePath": destPath,
+		"fileName": name,
+		"filePath": filepath.Join(importDir, name),
 	})
+}
+
+// saveUpload stores src in the import directory under a free name, listed only
+// once fully written.
+func saveUpload(src io.Reader, filename string) (name string, err error) {
+	if err := os.MkdirAll(importDir, 0o755); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(importDir, "upload-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	_, err = io.Copy(tmp, src)
+	if err = errors.Join(err, tmp.Chmod(0o644), tmp.Close()); err != nil {
+		return "", err
+	}
+	backupNameMu.Lock()
+	defer backupNameMu.Unlock()
+	name = freeBackupName(filename)
+	return name, os.Rename(tmp.Name(), filepath.Join(importDir, name))
 }

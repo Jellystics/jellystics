@@ -50,6 +50,7 @@ func TestCreateBackupFile_FailsOnReadError(t *testing.T) {
 	for _, table := range []string{
 		"jf_libraries", "jf_library_items", "jf_library_seasons", "jf_library_episodes",
 		"jf_item_info", "jf_users", "jf_playback_activity", "jf_playback_reporting_plugin_data",
+		"jf_music_artists", "jf_music_tracks", "jf_library_events", "jf_user_data_events", "jf_user_logins",
 	} {
 		t.Run(table, func(t *testing.T) {
 			if err := db.Exec(`ALTER TABLE ` + table + ` RENAME TO ` + table + `_gone`).Error; err != nil {

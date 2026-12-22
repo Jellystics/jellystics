@@ -35,7 +35,8 @@ func (c *Container) Snapshot(ctx context.Context, fn func(view *Container) error
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 }
 
-// BackupCatalog is the media catalog exactly as stored: archived rows and rows
+// BackupCatalog is the media catalog and the plugin event history exactly as
+// stored: archived rows and rows
 // whose parent is missing included. The List* methods used by the UI hide
 // those, a backup must not.
 type BackupCatalog struct {
@@ -44,6 +45,13 @@ type BackupCatalog struct {
 	Seasons   []models.JFLibrarySeason
 	Episodes  []models.JFLibraryEpisode
 	ItemInfo  []models.JFItemInfo
+
+	MusicArtists []models.JFMusicArtist
+	MusicTracks  []models.JFMusicTrack
+
+	LibraryEvents  []models.JFLibraryEvent
+	UserDataEvents []models.JFUserDataEvent
+	UserLogins     []models.JFUserLogin
 }
 
 // BackupCatalog reads every row of the catalog tables, unfiltered, ordered by
@@ -58,6 +66,13 @@ func (c *Container) BackupCatalog(ctx context.Context) (*BackupCatalog, error) {
 		Seasons:   []models.JFLibrarySeason{},
 		Episodes:  []models.JFLibraryEpisode{},
 		ItemInfo:  []models.JFItemInfo{},
+
+		MusicArtists: []models.JFMusicArtist{},
+		MusicTracks:  []models.JFMusicTrack{},
+
+		LibraryEvents:  []models.JFLibraryEvent{},
+		UserDataEvents: []models.JFUserDataEvent{},
+		UserLogins:     []models.JFUserLogin{},
 	}
 	db := c.db.WithContext(ctx)
 	for _, q := range []struct {
@@ -69,6 +84,11 @@ func (c *Container) BackupCatalog(ctx context.Context) (*BackupCatalog, error) {
 		{"jf_library_seasons", &out.Seasons},
 		{"jf_library_episodes", &out.Episodes},
 		{"jf_item_info", &out.ItemInfo},
+		{"jf_music_artists", &out.MusicArtists},
+		{"jf_music_tracks", &out.MusicTracks},
+		{"jf_library_events", &out.LibraryEvents},
+		{"jf_user_data_events", &out.UserDataEvents},
+		{"jf_user_logins", &out.UserLogins},
 	} {
 		if err := db.Order(`"Id"`).Find(q.dst).Error; err != nil {
 			return nil, fmt.Errorf("failed to read %s: %w", q.name, err)
