@@ -39,6 +39,7 @@ la [première connexion](/docs/getting-started/first-login).
 | Message | Cause | Solution |
 |---|---|---|
 | **Nom d'utilisateur ou mot de passe invalide** | Jellyfin a refusé les identifiants. | Vérifiez-les dans l'application web de Jellyfin. |
+| **Trop de tentatives échouées** | Trop de mauvais mots de passe en 5 minutes ; le mot de passe n'est même pas vérifié. | Attendez 5 minutes. Derrière un reverse proxy, [déclarez-le](/docs/administration/reverse-proxy#declarer-votre-proxy-a-jellystics). |
 | **Accès administrateur requis** | Le compte n'est pas administrateur Jellyfin. | Utilisez un compte administrateur, ou faites de celui-ci un administrateur dans **Jellyfin → Tableau de bord → Utilisateurs**. |
 | **Serveur Jellyfin injoignable** | Jellystics ne joint pas l'URL de Jellyfin qu'il connaît. | Vérifiez **Réglages → Configuration**, le réseau Docker, ou Jellyfin lui-même. Voir le [dépannage](/docs/help/troubleshooting). |
 

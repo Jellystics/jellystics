@@ -32,7 +32,14 @@ Everything else (Jellyfin server, tasks, webhooks, API keys) is set in the dashb
 | `DATABASE_URL` | — | Full connection string. When set, every `POSTGRES_*` variable is ignored. Example: `postgres://jellystics:s3cret@db.lan:5432/jellystics?sslmode=disable`. |
 
 Without `DATABASE_URL`, Jellystics connects with `sslmode=disable`. Use `DATABASE_URL` to connect to a database that
-requires TLS (`sslmode=require`).
+requires TLS (`sslmode=require`). Certificate files it points to must be readable by the user of the container,
+uid `10001`.
+
+::: warning Upgrading with an empty POSTGRES_PASSWORD
+Up to version 1.8.0, an empty `POSTGRES_PASSWORD` made Jellystics ignore `POSTGRES_DB` and use the database named after
+`POSTGRES_USER` (usually `postgres`). If your database has no password, set `POSTGRES_DB: postgres` when you upgrade, or
+Jellystics starts on an empty database.
+:::
 
 ### Server
 
@@ -42,6 +49,7 @@ requires TLS (`sslmode=require`).
 | `TZ` | UTC | Time zone of the statistics and of the schedules, for example `Europe/Paris` or `America/New_York`. See below. |
 | `DISABLE_DASHBOARD` | `false` | `true` serves only the API and `/metrics`: no dashboard and no "My statistics" page. |
 | `METRICS_API_KEY` | — | At each start, adds this value as an API key named `metrics` if it is not there yet. Needed with `DISABLE_DASHBOARD=true`, where there is no page to create keys. |
+| `JELLYSTICS_TRUSTED_PROXIES` | — | IP addresses or CIDR ranges of your reverse proxies, comma separated. See [reverse proxy](/docs/administration/reverse-proxy#tell-jellystics-about-your-proxy). |
 
 ### Jellyfin
 

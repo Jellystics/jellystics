@@ -39,6 +39,7 @@ The first time, before any server is configured, the page asks for the Jellyfin 
 | Message | Cause | Fix |
 |---|---|---|
 | **Invalid username or password** | Jellyfin refused the credentials. | Check them in the Jellyfin web app. |
+| **Too many failed attempts** | Too many wrong passwords in 5 minutes; the password is not even checked. | Wait 5 minutes. Behind a reverse proxy, [declare it](/docs/administration/reverse-proxy#tell-jellystics-about-your-proxy). |
 | **Administrator access required** | The account is not a Jellyfin administrator. | Use an admin account, or make this one an administrator in **Jellyfin → Dashboard → Users**. |
 | **Jellyfin server unreachable** | Jellystics cannot reach the Jellyfin URL it has. | Check **Settings → Configuration**, the Docker network, or Jellyfin itself. See [troubleshooting](/docs/help/troubleshooting). |
 

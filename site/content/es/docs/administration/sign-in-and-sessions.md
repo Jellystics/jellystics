@@ -39,6 +39,7 @@ Consulta el [primer inicio de sesión](/docs/getting-started/first-login).
 | Mensaje | Causa | Solución |
 |---|---|---|
 | **Usuario o contraseña no válidos** | Jellyfin rechazó las credenciales. | Compruébalas en la aplicación web de Jellyfin. |
+| **Demasiados intentos fallidos** | Demasiadas contraseñas erróneas en 5 minutos; la contraseña ni se comprueba. | Espera 5 minutos. Detrás de un proxy inverso, [decláralo](/docs/administration/reverse-proxy#indica-tu-proxy-a-jellystics). |
 | **Se requiere acceso de administrador** | La cuenta no es administradora en Jellyfin. | Usa una cuenta de administrador, o haz administradora a esta en **Jellyfin → Panel de control → Usuarios**. |
 | **Servidor Jellyfin inaccesible** | Jellystics no llega a la URL de Jellyfin que tiene. | Revisa **Ajustes → Configuración**, la red Docker o el propio Jellyfin. Consulta la [solución de problemas](/docs/help/troubleshooting). |
 

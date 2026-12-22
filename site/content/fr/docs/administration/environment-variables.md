@@ -33,7 +33,14 @@ Tout le reste (serveur Jellyfin, tâches, webhooks, clés d'API) se règle dans 
 | `DATABASE_URL` | — | Chaîne de connexion complète. Quand elle est définie, toutes les variables `POSTGRES_*` sont ignorées. Exemple : `postgres://jellystics:s3cret@db.lan:5432/jellystics?sslmode=disable`. |
 
 Sans `DATABASE_URL`, Jellystics se connecte avec `sslmode=disable`. Utilisez `DATABASE_URL` pour vous connecter à une
-base qui exige TLS (`sslmode=require`).
+base qui exige TLS (`sslmode=require`). Les fichiers de certificats qu'elle désigne doivent être lisibles par
+l'utilisateur du conteneur, l'uid `10001`.
+
+::: warning Mise à jour avec un POSTGRES_PASSWORD vide
+Jusqu'à la version 1.8.0, un `POSTGRES_PASSWORD` vide faisait ignorer `POSTGRES_DB` : Jellystics utilisait la base
+portant le nom de `POSTGRES_USER` (généralement `postgres`). Si votre base n'a pas de mot de passe, définissez
+`POSTGRES_DB: postgres` à la mise à jour, sinon Jellystics démarre sur une base vide.
+:::
 
 ### Serveur
 
@@ -43,6 +50,7 @@ base qui exige TLS (`sslmode=require`).
 | `TZ` | UTC | Fuseau horaire des statistiques et des planifications, par exemple `Europe/Paris` ou `America/New_York`. Voir plus bas. |
 | `DISABLE_DASHBOARD` | `false` | `true` ne sert que l'API et `/metrics` : ni tableau de bord, ni page « Mes statistiques ». |
 | `METRICS_API_KEY` | — | À chaque démarrage, ajoute cette valeur comme clé d'API nommée `metrics` si elle n'existe pas encore. Nécessaire avec `DISABLE_DASHBOARD=true`, où il n'y a pas de page pour créer des clés. |
+| `JELLYSTICS_TRUSTED_PROXIES` | — | Adresses IP ou plages CIDR de vos reverse proxys, séparées par des virgules. Voir [reverse proxy](/docs/administration/reverse-proxy#declarer-votre-proxy-a-jellystics). |
 
 ### Jellyfin
 

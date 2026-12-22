@@ -119,6 +119,24 @@ docker compose up -d
 ```
 :::
 
+## Déclarer votre proxy à Jellystics
+
+Jellystics freine les essais de mots de passe : après 10 connexions échouées pour un utilisateur depuis une adresse IP,
+50 depuis une adresse IP ou 50 pour un utilisateur, en 5 minutes, il répond `429` (*Trop de tentatives échouées*) jusqu'à
+la fin de la fenêtre. Derrière un proxy, tous les visiteurs semblent venir du proxy : ils partagent donc ces limites.
+Déclarez le proxy :
+
+```yaml title="docker-compose.yml (service jellystics)"
+    environment:
+      # …
+      JELLYSTICS_TRUSTED_PROXIES: "172.18.0.0/16"
+```
+
+Indiquez les adresses IP ou les plages CIDR **depuis lesquelles** le proxy se connecte, séparées par des virgules. Pour
+un proxy dans Docker, c'est le sous-réseau du réseau qu'il partage avec Jellystics (`docker network inspect <réseau>`).
+Jellystics lit alors l'adresse du visiteur dans `X-Forwarded-For`, seulement pour les requêtes venant de ces adresses.
+N'indiquez que vos propres proxys ; une valeur invalide ne fait confiance à personne et est signalée dans le journal.
+
 ## Ne plus exposer le port 3000
 
 Une fois le proxy fonctionnel, cessez de publier le port pour tout le réseau. Dans le fichier compose, supprimez le bloc

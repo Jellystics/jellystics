@@ -116,6 +116,23 @@ docker compose up -d
 ```
 :::
 
+## Tell Jellystics about your proxy
+
+Jellystics slows down password guessing: after 10 failed sign-ins for one user from one IP address, 50 from one IP
+address or 50 for one user, within 5 minutes, it answers `429` (*Too many failed attempts*) until the window passes.
+Behind a proxy every visitor seems to come from the proxy, so they all share these limits. Declare the proxy:
+
+```yaml title="docker-compose.yml (jellystics service)"
+    environment:
+      # …
+      JELLYSTICS_TRUSTED_PROXIES: "172.18.0.0/16"
+```
+
+Give the IP addresses or CIDR ranges the proxy connects **from**, comma separated. For a proxy in Docker, that is the
+subnet of the network it shares with Jellystics (`docker network inspect <network>`). Jellystics then reads the
+visitor's address from `X-Forwarded-For`, only on requests coming from those addresses. List your own proxies only; an
+invalid value trusts nobody and is logged.
+
 ## Do not expose port 3000 any more
 
 Once the proxy works, stop publishing the port to the whole network. In the compose file, either remove the
