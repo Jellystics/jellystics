@@ -10,7 +10,7 @@ import { TopBar } from './TopBar'
 import { CommandPalette } from './CommandPalette'
 import styles from './AppShell.module.css'
 
-const TASK_EVENTS = ['PlaybackSyncTask', 'PartialSyncTask', 'FullSyncTask', 'BackupTask', 'TaskError', 'GeneralAlert']
+const TASK_EVENTS = ['PlaybackSyncTask', 'PartialSyncTask', 'FullSyncTask', 'BackupTask']
 
 /** One instance for all task events: subscribes each event on the shared socket. */
 function TaskToast() {

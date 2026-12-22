@@ -93,7 +93,6 @@
     "overview": {
       "title": "Resumen",
       "hoursUnit": "h",
-      "hoursValue": "{{value}} h",
       "subtitle": "{{views}} vistas · {{users}} usuarios activos en el periodo",
       "metric": {
         "time": "Tiempo de reproducción",
@@ -1460,7 +1459,6 @@
         "metric": "Medida",
         "date": "Fecha",
         "week": "Semana del {{date}}",
-        "hoursValue": "{{value}} h",
         "empty": "Nada visto en este periodo"
       },
       "top": {

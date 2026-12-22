@@ -93,7 +93,6 @@
     "overview": {
       "title": "Overview",
       "hoursUnit": "h",
-      "hoursValue": "{{value}} h",
       "subtitle": "{{views}} views · {{users}} active users in this period",
       "metric": {
         "time": "Watch time",
@@ -1460,7 +1459,6 @@
         "metric": "Metric",
         "date": "Date",
         "week": "Week of {{date}}",
-        "hoursValue": "{{value}} h",
         "empty": "Nothing watched in this period"
       },
       "top": {
