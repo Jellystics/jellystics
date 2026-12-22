@@ -1,35 +1,33 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Tag the next stable version and push the tag, which starts the Release workflow.
+set -euo pipefail
 
-PREVIOUS_VERSION=$(git describe --abbrev=0 --tags)
+# The base is the highest stable tag: betas and release candidates are skipped.
+PREVIOUS_VERSION=$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+PREVIOUS_VERSION=${PREVIOUS_VERSION:-v0.0.0}
 
+IFS=. read -r MAJOR MINOR PATCH <<< "${PREVIOUS_VERSION#v}"
+
+echo "Last stable version: $PREVIOUS_VERSION"
 echo "Choose the version component to increment:"
 echo "1. Major"
 echo "2. Minor"
 echo "3. Patch"
 
-read -p "Enter your choice: " choice
+read -r -p "Enter your choice: " choice
 
 case $choice in
     1)
         # Increment the major version
-        MAJOR=$(echo "$PREVIOUS_VERSION" | cut -d. -f1)
-        MAJOR=$((MAJOR + 1))
-        NEW_VERSION="$MAJOR.0.0"
+        NEW_VERSION="v$((MAJOR + 1)).0.0"
         ;;
     2)
         # Increment the minor version
-        MAJOR=$(echo "$PREVIOUS_VERSION" | cut -d. -f1)
-        MINOR=$(echo "$PREVIOUS_VERSION" | cut -d. -f2)
-        MINOR=$((MINOR + 1))
-        NEW_VERSION="$MAJOR.$MINOR.0"
+        NEW_VERSION="v$MAJOR.$((MINOR + 1)).0"
         ;;
     3)
         # Increment the patch version
-        MAJOR=$(echo "$PREVIOUS_VERSION" | cut -d. -f1)
-        MINOR=$(echo "$PREVIOUS_VERSION" | cut -d. -f2)
-        PATCH=$(echo "$PREVIOUS_VERSION" | cut -d. -f3)
-        PATCH=$((PATCH + 1))
-        NEW_VERSION="$MAJOR.$MINOR.$PATCH"
+        NEW_VERSION="v$MAJOR.$MINOR.$((PATCH + 1))"
         ;;
     *)
         echo "Invalid choice. Exiting."
