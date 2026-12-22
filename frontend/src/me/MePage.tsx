@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, LogIn, PlugZap, RotateCw } from 'lucide-react'
 import { Avatar } from '@/ui/Avatar'
@@ -8,6 +8,7 @@ import { EmptyState } from '@/ui/EmptyState'
 import { SegmentedControl } from '@/ui/SegmentedControl'
 import { Skeleton } from '@/ui/Skeleton'
 import { useFormat } from '@/lib/format'
+import { useCurrentDate } from '@/lib/useToday'
 import { dateOf } from '@/app/pages/history/links'
 import { MeApiError, useMeProfile, type UnavailableReason } from './api'
 import { isPreset, meRange, ME_PRESETS, todayIn, type MePreset } from './period'
@@ -97,20 +98,6 @@ const writePreset = (p: MePreset) => {
 }
 
 /** « Mes statistiques »: the signed-in Jellyfin user's own statistics. */
-/** Today in tz, re-evaluated when the day rolls over and when the tab becomes visible again. */
-function useMeToday(tz: string | undefined): string {
-  const [today, setToday] = useState(() => todayIn(tz))
-  useEffect(() => {
-    const refresh = () => setToday(todayIn(tz))
-    refresh()
-    const id = window.setInterval(refresh, 60_000)
-    const onVisible = () => { if (document.visibilityState === 'visible') refresh() }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
-  }, [tz])
-  return today
-}
-
 export function MePage({ session, basePath }: { session: Session; basePath: string }) {
   const { t } = useTranslation()
   const f = useFormat()
@@ -118,7 +105,7 @@ export function MePage({ session, basePath }: { session: Session; basePath: stri
   const profile = useMeProfile(session)
   const p = profile.data
   // Sections render once the profile is known, so the range is always in the server display zone.
-  const range = meRange(preset, useMeToday(p?.timezone))
+  const range = meRange(preset, useCurrentDate(() => todayIn(p?.timezone)))
 
   const err = profile.error
   if (!p && err instanceof MeApiError && err.reason !== 'error') return <Unavailable basePath={basePath} reason={err.reason} onRetry={() => profile.refetch()} />

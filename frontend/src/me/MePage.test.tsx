@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient } from '@tanstack/react-query'
 import { MeApp } from './MeApp'
-import { meResponse, ME_USER_ID } from './fixtures'
+import { meProfile, meResponse, ME_USER_ID } from './fixtures'
 
 const session = { token: 'tok', userId: ME_USER_ID, serverId: 'srv' }
 type Override = Record<string, { status: number; body?: unknown }>
@@ -31,7 +31,7 @@ function renderMe(s: typeof session | null = session) {
 
 const last = <T,>(xs: T[]): T => xs[xs.length - 1]
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('MePage', () => {
   it('renders every section from the contract fixtures', async () => {
@@ -99,6 +99,17 @@ describe('MePage', () => {
     expect(last(api.calls('history')).searchParams.get('page')).toBe('1')
     expect(await screen.findByText('Episode 30')).toBeInTheDocument()
     expect(screen.getByText('Episode 1')).toBeInTheDocument()
+  })
+
+  it('requests each section once, for the server date, when the browser is still on the day before', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-15T11:00:00Z')) // already 16 June in Kiritimati (UTC+14)
+    const api = stubApi({ profile: { status: 200, body: { ...meProfile, timezone: 'Pacific/Kiritimati' } } })
+    renderMe()
+    expect(await screen.findByText('Episode 1')).toBeInTheDocument()
+    for (const path of ['overview', 'top', 'types', 'habits', 'devices', 'scatter', 'history']) {
+      expect({ path, to: api.calls(path).map((u) => u.searchParams.get('to')) }).toEqual({ path, to: ['2026-06-17'] })
+    }
   })
 
   it('shows empty states when there is no data', async () => {
