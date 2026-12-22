@@ -154,13 +154,19 @@ func main() {
 	sched.AddBackground(pluginsync.TaskName, pluginsync.CronSpec, pluginSvc.Tick)
 	sched.Start(context.Background())
 
-	// Daily: revoke and delete browser sessions unused for 30 days.
+	// Daily: revoke and delete browser sessions unused for 400 days, and delete
+	// the task logs older than the retention setting.
 	go func() {
 		for {
 			if n, err := svcs.Auth.PruneIdleSessions(context.Background()); err != nil {
 				log.Printf("prune idle sessions: %v", err)
 			} else if n > 0 {
 				log.Printf("pruned %d idle login session(s)", n)
+			}
+			if n, err := tasksvc.PruneLogs(context.Background(), repos, db, time.Now()); err != nil {
+				log.Printf("prune logs: %v", err)
+			} else if n > 0 {
+				log.Printf("deleted %d log entries past their retention", n)
 			}
 			time.Sleep(24 * time.Hour)
 		}
