@@ -488,8 +488,19 @@ func (s *Service) SyncGenericLibrary(ctx context.Context, libraryId string) erro
 	return s.repos.ItemInfo.Upsert(ctx, infos)
 }
 
-// SyncRecentlyAdded syncs only recently added items (partial sync equivalent).
-// It fetches the latest items per library for an admin user and upserts them.
+// recentLimit is how many of the newest items of each type a partial sync reads.
+const recentLimit = 200
+
+// recentTypes are the item types a partial sync reads in a library.
+var recentTypes = map[string][]string{
+	"movies":  {"Movie"},
+	"tvshows": {"Series", "Season", "Episode"},
+	"music":   {"MusicArtist", "MusicAlbum", "Audio"},
+}
+
+// SyncRecentlyAdded syncs only recently added items (partial sync equivalent):
+// the newest items of each type in every tracked library are upserted. Nothing
+// is archived.
 func (s *Service) SyncRecentlyAdded(ctx context.Context) error {
 	if err := s.refreshClient(ctx); err != nil {
 		return err
@@ -507,94 +518,21 @@ func (s *Service) SyncRecentlyAdded(ctx context.Context) error {
 		return fmt.Errorf("sync libraries: %w", err)
 	}
 
-	// Find an admin user for the /Users/{id}/Items/Latest endpoint
-	users, err := s.client().GetUsers(ctx)
-	if err != nil {
-		return fmt.Errorf("get users: %w", err)
-	}
-	var adminId string
-	for _, u := range users {
-		if u.Policy.IsAdministrator {
-			adminId = u.Id
-			break
-		}
-	}
-	if adminId == "" && len(users) > 0 {
-		adminId = users[0].Id
-	}
-	if adminId == "" {
-		return fmt.Errorf("no users found")
-	}
-
-	const recentLimit = 100
-
 	for _, lib := range libs {
-		libId := lib.Id
-		collType := ""
-		if lib.CollectionType != nil {
-			collType = *lib.CollectionType
-		}
-
+		collType := deref(lib.CollectionType)
 		if !trackedCollection(collType) {
 			continue
 		}
 		s.log("Syncing recently added for library: %s (%s)...", deref(lib.Name), collType)
 
-		items, err := s.client().GetRecentlyAdded(ctx, adminId, libId, recentLimit, jellyfin.StandardFields)
-		if err != nil {
-			s.log("WARNING: failed to get recently added for library %s: %s", deref(lib.Name), err.Error())
-			continue
-		}
-
-		movies := make([]models.JFLibraryItem, 0)
-		series := make([]models.JFLibraryItem, 0)
-		albums := make([]models.JFLibraryItem, 0)
-		episodes := make([]models.JFLibraryEpisode, 0)
-		seasons := make([]models.JFLibrarySeason, 0)
-		infos := make([]models.JFItemInfo, 0)
-
-		for _, item := range items {
-			switch item.Type {
-			case "Movie":
-				movies = append(movies, mapLibraryItem(item, libId))
-				if len(item.MediaSources) > 0 {
-					ms := item.MediaSources[0]
-					infos = append(infos, mapItemInfo(item, ms, "Movie"))
-				}
-			case "Series":
-				series = append(series, mapLibraryItem(item, libId))
-			case "MusicAlbum":
-				albums = append(albums, mapLibraryItem(item, libId))
-			case "Episode":
-				ep, info := mapEpisode(item)
-				episodes = append(episodes, ep)
-				if info != nil {
-					infos = append(infos, *info)
-				}
-			case "Season":
-				seasons = append(seasons, mapSeason(item))
+		for _, itemType := range recentTypes[collType] {
+			items, err := s.client().GetNewestItems(ctx, lib.Id, []string{itemType}, jellyfin.StandardFields, recentLimit)
+			if err != nil {
+				s.log("WARNING: failed to get recently added for library %s: %s", deref(lib.Name), err.Error())
+				continue
 			}
-		}
-
-		allItems := append(movies, append(series, albums...)...)
-		if len(allItems) > 0 {
-			if err := s.repos.Item.Upsert(ctx, allItems); err != nil {
-				s.log("WARNING: upsert items for library %s: %s", deref(lib.Name), err.Error())
-			}
-		}
-		if len(seasons) > 0 {
-			if err := s.repos.Season.Upsert(ctx, seasons); err != nil {
-				s.log("WARNING: upsert seasons for library %s: %s", deref(lib.Name), err.Error())
-			}
-		}
-		if len(episodes) > 0 {
-			if err := s.repos.Episode.Upsert(ctx, episodes); err != nil {
-				s.log("WARNING: upsert episodes for library %s: %s", deref(lib.Name), err.Error())
-			}
-		}
-		if len(infos) > 0 {
-			if err := s.repos.ItemInfo.Upsert(ctx, infos); err != nil {
-				s.log("WARNING: upsert item info for library %s: %s", deref(lib.Name), err.Error())
+			if err := s.storeItems(ctx, lib.Id, items); err != nil {
+				s.log("WARNING: store recently added items of library %s: %s", deref(lib.Name), err.Error())
 			}
 		}
 	}
@@ -608,6 +546,49 @@ func (s *Service) SyncRecentlyAdded(ctx context.Context) error {
 	return nil
 }
 
+// storeItems upserts items of one library into the tables their types belong to.
+func (s *Service) storeItems(ctx context.Context, libraryId string, items []jellyfin.Item) error {
+	var (
+		catalog  []models.JFLibraryItem
+		seasons  []models.JFLibrarySeason
+		episodes []models.JFLibraryEpisode
+		artists  []models.JFMusicArtist
+		tracks   []models.JFMusicTrack
+		infos    []models.JFItemInfo
+	)
+	addInfo := func(item jellyfin.Item) {
+		if len(item.MediaSources) > 0 {
+			infos = append(infos, mapItemInfo(item, item.MediaSources[0], item.Type))
+		}
+	}
+	for _, item := range items {
+		switch item.Type {
+		case "Season":
+			seasons = append(seasons, mapSeason(item))
+		case "Episode":
+			ep, _ := mapEpisode(item)
+			episodes = append(episodes, ep)
+			addInfo(item)
+		case "MusicArtist":
+			artists = append(artists, mapArtist(item, libraryId))
+		case "Audio":
+			tracks = append(tracks, mapTrack(item, libraryId))
+			addInfo(item)
+		default:
+			catalog = append(catalog, mapLibraryItem(item, libraryId))
+			addInfo(item)
+		}
+	}
+	return errors.Join(
+		s.repos.Item.Upsert(ctx, catalog),
+		s.repos.Season.Upsert(ctx, seasons),
+		s.repos.Episode.Upsert(ctx, episodes),
+		s.repos.MusicArtist.Upsert(ctx, artists),
+		s.repos.MusicTrack.Upsert(ctx, tracks),
+		s.repos.ItemInfo.Upsert(ctx, infos),
+	)
+}
+
 // FetchItem fetches a single Jellyfin item by ID and upserts it into the appropriate table.
 // It returns the number of records updated (always 1 on success).
 func (s *Service) FetchItem(ctx context.Context, itemId string) (int, error) {
@@ -618,41 +599,39 @@ func (s *Service) FetchItem(ctx context.Context, itemId string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("fetch item %s: %w", itemId, err)
 	}
-
-	switch item.Type {
-	case "Episode":
-		ep, info := mapEpisode(*item)
-		if err := s.repos.Episode.Upsert(ctx, []models.JFLibraryEpisode{ep}); err != nil {
-			return 0, err
-		}
-		if info != nil {
-			if err := s.repos.ItemInfo.Upsert(ctx, []models.JFItemInfo{*info}); err != nil {
-				return 0, err
-			}
-		}
-	case "Season":
-		season := mapSeason(*item)
-		if err := s.repos.Season.Upsert(ctx, []models.JFLibrarySeason{season}); err != nil {
-			return 0, err
-		}
-	default:
-		// Determine parent ID: use ParentId from the item itself if available.
-		parentId := ""
-		if item.ParentId != nil {
-			parentId = *item.ParentId
-		}
-		mapped := mapLibraryItem(*item, parentId)
-		if err := s.repos.Item.Upsert(ctx, []models.JFLibraryItem{mapped}); err != nil {
-			return 0, err
-		}
-		if len(item.MediaSources) > 0 {
-			info := mapItemInfo(*item, item.MediaSources[0], item.Type)
-			if err := s.repos.ItemInfo.Upsert(ctx, []models.JFItemInfo{info}); err != nil {
-				return 0, err
-			}
-		}
+	libraryId, err := s.libraryOfFetched(ctx, *item)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.storeItems(ctx, libraryId, []jellyfin.Item{*item}); err != nil {
+		return 0, err
 	}
 	return 1, nil
+}
+
+// libraryOfFetched is the library a single fetched item belongs to: the one the
+// catalog has (for it, its series or its album), else the one containing its
+// path. Its Jellyfin ParentId is a physical folder, not a library: it is only
+// the last resort.
+func (s *Service) libraryOfFetched(ctx context.Context, item jellyfin.Item) (string, error) {
+	ids := []string{item.Id, deref(item.SeriesId), deref(item.AlbumId)}
+	known, err := s.repos.ItemLibraries(ctx, ids)
+	if err != nil {
+		return "", err
+	}
+	for _, id := range ids {
+		if lib := known[id]; lib != "" {
+			return lib, nil
+		}
+	}
+	found, err := s.client().LibrariesOfItems(ctx, []string{item.Id})
+	if err != nil {
+		return "", fmt.Errorf("find library of item %s: %w", item.Id, err)
+	}
+	if lib := found[item.Id]; lib != "" {
+		return lib, nil
+	}
+	return deref(item.ParentId), nil
 }
 
 // SyncPlaybackPlugin fetches data from the PlaybackReporting plugin and imports it
