@@ -159,11 +159,22 @@ func (s *Service) acquire(ctx context.Context, name string) (bool, error) {
 			err = ErrShuttingDown
 		}
 	}
+	// The turn may have come free at the moment Shutdown was called.
+	if err == nil && s.isClosed() {
+		<-s.turn
+		err = ErrShuttingDown
+	}
 	if err != nil {
 		s.forget(name)
 		return false, err
 	}
 	return true, nil
+}
+
+func (s *Service) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
 }
 
 func (s *Service) forget(name string) {

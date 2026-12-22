@@ -359,3 +359,32 @@ func collectEvents(t *testing.T, ch <-chan string, want int) map[string]bool {
 		}
 	}
 }
+
+// The running task ending at the very moment of the shutdown must not let a
+// waiting one start.
+func TestShutdown_NeverStartsAWaitingTask(t *testing.T) {
+	for range 5 {
+		svc, _ := newSvc(t)
+		release, running := startBlocked(t, svc, "Full Jellyfin Sync")
+		waiting := make(chan error, 1)
+		go func() {
+			waiting <- svc.Run(context.Background(), "Backup", func(context.Context) error {
+				t.Error("waiting task ran during shutdown")
+				return nil
+			})
+		}()
+		for !queued(svc, "Backup") {
+			time.Sleep(time.Millisecond)
+		}
+		svc.mu.Lock()
+		svc.closed = true
+		svc.mu.Unlock()
+		close(release)
+		if err := wait(t, running); err != nil {
+			t.Fatal(err)
+		}
+		if err := wait(t, waiting); !errors.Is(err, ErrShuttingDown) {
+			t.Errorf("waiting task: %v", err)
+		}
+	}
+}
