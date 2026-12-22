@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import UserPage from './UserPage'
-import { compareVersions, outdated } from './stats'
+import { activeDays, compareVersions, outdated } from './stats'
 import { historyFixture, sessionsFixture, userFixture, usersFixture } from '../overview/fixtures'
 import { renderPage, stubFetch } from '../overview/renderPage'
 
@@ -63,6 +63,23 @@ it('shows not found and error states', async () => {
   stubFetch({ ...base(), '/api/v2/users/u2': { status: 500 } })
   renderPage(<UserPage />, { path: '/users/u2', route })
   expect(await screen.findByText('app.userPage.error')).toBeInTheDocument()
+})
+
+it('flags active days counted over a period that starts before the 365-day calendar', () => {
+  const calendar = [{ date: '2026-01-01', watchSeconds: 60 }, { date: '2026-01-02', watchSeconds: 0 }]
+  expect(activeDays(calendar, '2026-01-01', '2026-02-01')).toEqual({ active: 1, days: 2, capped: false })
+  expect(activeDays(calendar, '2000-01-01', '2026-02-01')).toEqual({ active: 1, days: 2, capped: true })
+  expect(activeDays(calendar, '2024-01-01', '2024-02-01')).toEqual({ active: 0, days: 0, capped: true })
+  expect(activeDays([], '2024-01-01', '2024-02-01').capped).toBe(false)
+})
+
+it('does not show "0 / 0" active days for a period older than the calendar', async () => {
+  stubFetch(base())
+  renderPage(<UserPage />, { path: '/users/u2?from=2001-01-01&to=2001-02-01', route })
+  const tile = (await screen.findByText('app.userPage.tiles.activeDays')).parentElement!
+  expect(tile).toHaveTextContent('—')
+  expect(tile).toHaveTextContent('app.userPage.tiles.activeDaysCapped')
+  expect(tile).not.toHaveTextContent('/')
 })
 
 it('version helpers', () => {

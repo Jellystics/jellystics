@@ -320,6 +320,7 @@
         "hoursUnit": "h",
         "views": "Vues",
         "activeDays": "Jours actifs",
+        "activeDaysCapped": "365 derniers jours uniquement",
         "streak": "Série en cours",
         "daysUnit": "jours",
         "record_one": "record : {{count}} jour",

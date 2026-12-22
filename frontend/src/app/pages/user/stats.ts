@@ -19,10 +19,14 @@ export function outdated(devices: UserDetail['devices']): Set<number> {
   return out
 }
 
-/** Active days and day count of [from, to) from the 365-day calendar (days after the last calendar day are ignored). */
-export function activeDays(calendar: UserDetail['calendar'], from: string, to: string): { active: number; days: number } {
+/**
+ * Active days and day count of [from, to) from the calendar (days after its last day are ignored). The calendar only
+ * holds the last 365 days: `capped` when the period starts before it, so the counts cover its recent part only
+ * (0 days when the whole period is older).
+ */
+export function activeDays(calendar: UserDetail['calendar'], from: string, to: string): { active: number; days: number; capped: boolean } {
   const inRange = calendar.filter((d) => d.date >= from && d.date < to)
-  return { active: inRange.filter((d) => d.watchSeconds > 0).length, days: inRange.length }
+  return { active: inRange.filter((d) => d.watchSeconds > 0).length, days: inRange.length, capped: calendar.length > 0 && from < calendar[0].date }
 }
 
 /** Busiest day of the calendar. */

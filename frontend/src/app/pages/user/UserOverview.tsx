@@ -25,7 +25,7 @@ export function UserOverview({ user }: { user: UserDetail }) {
   const f = useFormat()
   const [period] = usePeriod()
   const { totals, previous } = user
-  const { active, days } = activeDays(user.calendar ?? [], period.from, period.to)
+  const { active, days, capped } = activeDays(user.calendar ?? [], period.from, period.to)
   const hours = user.hours?.length === 24 ? user.hours : Array<number>(24).fill(0)
   const peak = peakIndex(hours)
   const old = outdated(user.devices ?? [])
@@ -58,7 +58,12 @@ export function UserOverview({ user }: { user: UserDetail }) {
         <StatStrip columns={5}>
           <StatTile label={t('app.userPage.tiles.time')} {...f.watchKpi(totals.watchSeconds, t('app.userPage.tiles.hoursUnit'))} delta={previous ? ratioDelta(totals.watchSeconds, previous.watchSeconds, f) : undefined} />
           <StatTile label={t('app.userPage.tiles.views')} value={f.number(totals.views)} delta={previous ? ratioDelta(totals.views, previous.views, f) : undefined} />
-          <StatTile label={t('app.userPage.tiles.activeDays')} value={f.number(active)} unit={`/ ${f.number(days)}`} />
+          <StatTile
+            label={t('app.userPage.tiles.activeDays')}
+            value={days ? f.number(active) : '—'}
+            unit={days ? `/ ${f.number(days)}` : undefined}
+            foot={capped ? t('app.userPage.tiles.activeDaysCapped') : undefined}
+          />
           <StatTile label={t('app.userPage.tiles.streak')} value={f.number(user.streak.current)} unit={t('app.userPage.tiles.daysUnit')} foot={t('app.userPage.tiles.record', { count: user.streak.best })} />
           <StatTile
             label={t('app.metric.completionAvg')}
