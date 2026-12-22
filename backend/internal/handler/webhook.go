@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"log"
@@ -189,12 +188,7 @@ func (h *WebhookHandler) Delete(c *gin.Context) {
 // target that fails or answers >= 400 is 502 with its status and a truncated
 // body snippet, never the raw upstream error.
 func (h *WebhookHandler) sendHook(c *gin.Context, wh *models.Webhook, payload any, msgKey string) bool {
-	body, _ := json.Marshal(payload)
-	var headers map[string]string
-	if len(wh.Headers) > 0 {
-		_ = json.Unmarshal(wh.Headers, &headers)
-	}
-	res, err := h.svcs.Webhook.Send(c.Request.Context(), wh.Method, wh.Url, headers, bytes.NewReader(body))
+	res, err := h.svcs.Webhook.Deliver(c.Request.Context(), wh, payload)
 	if err == nil {
 		return true
 	}
@@ -245,10 +239,7 @@ func (h *WebhookHandler) TriggerMonthly(c *gin.Context) {
 	}
 
 	// Build a simple monthly summary payload (Discord embed format).
-	now := time.Now()
-	prevMonth := now.AddDate(0, -1, 0)
-	firstDay := time.Date(prevMonth.Year(), prevMonth.Month(), 1, 0, 0, 0, 0, time.UTC)
-	lastDay := time.Date(now.Year(), now.Month(), 0, 0, 0, 0, 0, time.UTC)
+	firstDay, lastDay := previousMonth(time.Now())
 	monthName := firstDay.Format("January 2006")
 
 	payload := map[string]any{
@@ -267,6 +258,13 @@ func (h *WebhookHandler) TriggerMonthly(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Monthly report sent successfully"})
+}
+
+// previousMonth returns the first and last day of the month before now's.
+// (now.AddDate(0, -1, 0) would not do: 31 March minus a month is 3 March.)
+func previousMonth(now time.Time) (first, last time.Time) {
+	thisMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	return thisMonth.AddDate(0, -1, 0), thisMonth.AddDate(0, 0, -1)
 }
 
 // GET /webhooks/event-status
@@ -342,7 +340,10 @@ func (h *WebhookHandler) ToggleEvent(c *gin.Context) {
 	for _, hook := range hooks {
 		if hook.TriggerType == "event" && hook.EventType != nil && *hook.EventType == eventType {
 			hook.Enabled = body.Enabled
-			_ = h.svcs.Webhook.Update(ctx, &hook)
+			if err := h.svcs.Webhook.Update(ctx, &hook); err != nil {
+				internalError(c, "toggle update", err)
+				return
+			}
 			affected++
 		}
 	}
@@ -369,7 +370,10 @@ func (h *WebhookHandler) ToggleEvent(c *gin.Context) {
 			writeInvalid(c, "toggle validate", err)
 			return
 		}
-		_ = h.svcs.Webhook.Create(ctx, newHook)
+		if err := h.svcs.Webhook.Create(ctx, newHook); err != nil {
+			internalError(c, "toggle create", err)
+			return
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{

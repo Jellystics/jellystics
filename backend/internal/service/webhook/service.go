@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
-	"net/http"
 	"strings"
 	"time"
 
@@ -81,7 +81,8 @@ var eventDefs = map[string]eventMeta{
 
 // ─── Fire ─────────────────────────────────────────────────────────────────────
 
-// Fire sends Discord embeds to all enabled webhooks subscribed to eventType.
+// Fire notifies every enabled webhook subscribed to eventType. Failures are
+// logged (callers run in the background) and returned.
 func (s *Service) Fire(ctx context.Context, eventType string, data map[string]any) []error {
 	hooks, err := s.repos.Webhook.List(ctx)
 	if err != nil {
@@ -97,8 +98,8 @@ func (s *Service) Fire(ctx context.Context, eventType string, data map[string]an
 		if !isSubscribed(hook, eventType) {
 			continue
 		}
-		payload := s.buildDiscordPayload(ctx, hook, eventType, data)
-		if err := s.fireHTTP(ctx, hook.Url, payload); err != nil {
+		if _, err := s.Deliver(ctx, hook, s.eventPayload(ctx, hook, eventType, data)); err != nil {
+			log.Printf("[webhook] %q (id %d): %s not delivered: %v", hook.Name, hook.Id, eventType, err)
 			errs = append(errs, fmt.Errorf("webhook %d: %w", hook.Id, err))
 		} else {
 			// Touch only last_triggered: a full Save of the row read before the
@@ -156,10 +157,20 @@ func (s *Service) buildDiscordPayload(ctx context.Context, hook *models.Webhook,
 	return payload
 }
 
-// BuildTestPayload builds a Discord test embed for the given webhook.
+// eventPayload is the body sent for an event: the webhook's own payload when it
+// has one, else the Discord embed describing the event.
+func (s *Service) eventPayload(ctx context.Context, hook *models.Webhook, eventType string, data map[string]any) any {
+	var custom map[string]any
+	if json.Unmarshal(hook.Payload, &custom) == nil && len(custom) > 0 {
+		return json.RawMessage(hook.Payload)
+	}
+	return s.buildDiscordPayload(ctx, hook, eventType, data)
+}
+
+// BuildTestPayload builds what a test sends: the same body as a real event.
 // Always uses task_complete so the test shows a representative embed with all fields.
-func (s *Service) BuildTestPayload(ctx context.Context, hook *models.Webhook) map[string]any {
-	return s.buildDiscordPayload(ctx, hook, "task_complete", map[string]any{
+func (s *Service) BuildTestPayload(ctx context.Context, hook *models.Webhook) any {
+	return s.eventPayload(ctx, hook, "task_complete", map[string]any{
 		"name":     "Test Task",
 		"duration": "123ms",
 	})
@@ -241,8 +252,15 @@ func embedField(name, value string, inline bool) map[string]any {
 
 // ─── HTTP ─────────────────────────────────────────────────────────────────────
 
-func (s *Service) fireHTTP(ctx context.Context, url string, payload any) error {
-	body, _ := json.Marshal(payload)
-	_, err := s.Send(ctx, http.MethodPost, url, nil, bytes.NewReader(body))
-	return err
+// Deliver sends payload to hook with its configured method and headers.
+func (s *Service) Deliver(ctx context.Context, hook *models.Webhook, payload any) (*Result, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var headers map[string]string
+	if len(hook.Headers) > 0 {
+		_ = json.Unmarshal(hook.Headers, &headers)
+	}
+	return s.Send(ctx, hook.Method, hook.Url, headers, bytes.NewReader(body))
 }

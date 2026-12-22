@@ -1,6 +1,7 @@
 package router
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -34,10 +35,18 @@ func TestRealistic_Security_NulByteNeverCausesServerError(t *testing.T) {
 // NUL inside a JSON write body is handled on the ingestion side, not by the
 // path/query middleware.
 func TestRealistic_Security_NulByteInWebhookBodyIsAClientError(t *testing.T) {
-	t.Skip("BUG-9b: a NUL byte inside a JSON write body (webhook name) reaches PostgreSQL and returns the raw SQL error with a 500")
 	e := newRSEnv(t)
 	tok := e.login(t, "alice")
-	if w := e.req("POST", "/webhooks/", `{"name":"a\u0000b","url":"http://x","trigger_type":"event"}`, bearer(tok)); w.Code >= 500 {
+	if w := e.req("POST", "/webhooks/", `{"name":"a\u0000b","url":"http://x","trigger_type":"event"}`, bearer(tok)); w.Code != 400 {
 		t.Errorf("webhook NUL: %d %.100s", w.Code, w.Body)
+	}
+	w := e.req("POST", "/webhooks/", `{"name":"ok","url":"http://x","trigger_type":"event"}`, bearer(tok))
+	if w.Code != 201 {
+		t.Fatalf("create: %d %.100s", w.Code, w.Body)
+	}
+	var created struct{ ID int }
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	if w := e.req("PUT", fmt.Sprintf("/webhooks/%d", created.ID), `{"name":"a\u0000b"}`, bearer(tok)); w.Code != 400 {
+		t.Errorf("webhook NUL on update: %d %.100s", w.Code, w.Body)
 	}
 }
