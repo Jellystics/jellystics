@@ -3,6 +3,7 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,7 +93,7 @@ func pollHandshake(t *testing.T, h *Hub) string {
 }
 
 // TestPollingPostQueuesNamespaceAck verifies POST with a valid sid queues a
-// "40" namespace ack (returning "ok"), and a subsequent GET drains it.
+// namespace ack carrying a sid (returning "ok"), and a subsequent GET drains it.
 func TestPollingPostQueuesNamespaceAck(t *testing.T) {
 	h := NewHub()
 	sid := pollHandshake(t, h)
@@ -108,12 +109,12 @@ func TestPollingPostQueuesNamespaceAck(t *testing.T) {
 		t.Fatalf("POST: expected %q, got %q", "ok", got)
 	}
 
-	// GET should now drain the pending "40" ack.
+	// GET should now drain the pending ack, which carries a sid.
 	getReq := httptest.NewRequest(http.MethodGet, "/socket.io/?transport=polling&sid="+sid, nil)
 	getRec := httptest.NewRecorder()
 	h.ServeHTTP(getRec, getReq)
-	if got := getRec.Body.String(); got != "40" {
-		t.Fatalf("GET after POST: expected pending %q, got %q", "40", got)
+	if got := getRec.Body.String(); ackSIDOf(got) == "" {
+		t.Fatalf("GET after POST: expected a namespace ack with a sid, got %q", got)
 	}
 }
 
@@ -158,7 +159,7 @@ func TestPollingMultiplePacketsJoinedByRecordSeparator(t *testing.T) {
 	h := NewHub()
 	sid := pollHandshake(t, h)
 
-	// Two POSTs queue two "40" acks.
+	// Two POSTs queue two acks.
 	for i := 0; i < 2; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/socket.io/?transport=polling&sid="+sid, strings.NewReader("40"))
 		rec := httptest.NewRecorder()
@@ -166,9 +167,9 @@ func TestPollingMultiplePacketsJoinedByRecordSeparator(t *testing.T) {
 	}
 
 	got := pollGet(t, h, sid)
-	want := "40\x1e40"
-	if got != want {
-		t.Fatalf("expected packets joined by record separator %q, got %q", want, got)
+	parts := strings.Split(got, "\x1e")
+	if len(parts) != 2 || ackSIDOf(parts[0]) == "" || parts[0] != parts[1] {
+		t.Fatalf("expected two acks joined by the record separator, got %q", got)
 	}
 
 	// After draining, a further GET yields noop.
@@ -470,5 +471,96 @@ func TestPurgeSessions(t *testing.T) {
 		if got := h.getSession(sid) != nil; got != want {
 			t.Errorf("session %q kept=%v, want %v", sid, got, want)
 		}
+	}
+}
+
+// ackSIDOf returns the sid of a `40{"sid":...}` packet, "" otherwise.
+func ackSIDOf(packet string) string {
+	var ack struct {
+		SID string `json:"sid"`
+	}
+	if !strings.HasPrefix(packet, "40") || json.Unmarshal([]byte(packet[2:]), &ack) != nil {
+		return ""
+	}
+	return ack.SID
+}
+
+// A client that sends the headers of a connect POST and never the body must not
+// hold a lock the cleanup loop (and through it every handshake) waits for.
+func TestStalledConnectPostDoesNotBlockTheHub(t *testing.T) {
+	h := NewHub()
+	h.SetAuthorizer(func(string) bool { return true })
+	sid := pollHandshake(t, h)
+
+	pr, pw := io.Pipe()
+	posted := make(chan struct{})
+	go func() {
+		defer close(posted)
+		h.ServeHTTP(httptest.NewRecorder(),
+			httptest.NewRequest(http.MethodPost, "/socket.io/?transport=polling&sid="+sid, pr))
+	}()
+	// Write returns once the handler has consumed the byte: it is now reading.
+	if _, err := pw.Write([]byte("4")); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.purgeSessions(time.Now().Add(unauthedSessionTTL + time.Second))
+		pollHandshake(t, h)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a stalled POST body blocks the cleanup loop and new handshakes")
+	}
+	_ = pw.Close()
+	<-posted
+}
+
+// The namespace is acked once per connection: by the WebSocket when the polling
+// phase did not deliver the ack, not again when it did.
+func TestUpgradeAcksNamespaceOnce(t *testing.T) {
+	for _, drained := range []bool{false, true} {
+		h := NewHub()
+		h.SetAuthorizer(func(string) bool { return true })
+		srv := httptest.NewServer(http.HandlerFunc(h.ServeHTTP))
+		sid := pollHandshake(t, h)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost,
+			"/socket.io/?transport=polling&sid="+sid, strings.NewReader(`40{"token":"t"}`)))
+		if drained && ackSIDOf(pollGet(t, h, sid)) == "" {
+			t.Fatal("polling ack without sid")
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/?transport=websocket&sid="+sid, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{"2probe", "5"} {
+			if err := conn.Write(ctx, websocket.MessageText, []byte(p)); err != nil {
+				t.Fatal(err)
+			}
+			if p == "2probe" {
+				if _, _, err := conn.Read(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if !waitForClients(h, 1, 2*time.Second) {
+			t.Fatal("client not registered")
+		}
+		h.Emit("Ping", 1)
+		_, first, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if isAck := ackSIDOf(string(first)) != ""; isAck == drained {
+			t.Errorf("ack drained while polling = %v, first WebSocket packet = %q", drained, first)
+		}
+		conn.CloseNow()
+		cancel()
+		srv.Close()
 	}
 }

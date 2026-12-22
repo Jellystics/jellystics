@@ -75,6 +75,10 @@ type pollSession struct {
 	pending   []string
 	authed    bool
 	token     string
+	// ackSID is the Socket.IO sid of the namespace ack; acked and ackSent tell
+	// whether that ack was queued and then drained by a polling GET.
+	ackSID         string
+	acked, ackSent bool
 }
 
 func NewHub() *Hub {
@@ -172,13 +176,20 @@ func (h *Hub) handlePolling(w http.ResponseWriter, r *http.Request, sid string) 
 		// Client sends namespace connect packet (e.g. "40" or "40{"token":"..."}").
 		// Queue the namespace connect ack back, or a connect error if the
 		// token is rejected.
-		// Queue the namespace connect ack back.
 		if sess != nil {
+			// Read the body and check the token BEFORE taking sess.mu: the body
+			// arrives at the client's pace and the check may ask the database
+			// or Jellyfin, while the cleanup loop takes sess.mu with sessionMu
+			// held, which would block every handshake.
+			ok, tok := h.checkConnectPacket(r)
 			sess.mu.Lock()
-			if ok, tok := h.checkConnectPacket(r); ok {
+			if ok {
 				sess.authed = true
 				sess.token = tok
-				sess.pending = append(sess.pending, "40")
+				sess.acked = true
+				// A bare "40" makes a v3+ client report a protocol mismatch:
+				// the ack must carry a sid.
+				sess.pending = append(sess.pending, nsAck(sess.sidLocked()))
 			} else {
 				sess.pending = append(sess.pending, `44{"message":"unauthorized"}`)
 			}
@@ -195,6 +206,9 @@ func (h *Hub) handlePolling(w http.ResponseWriter, r *http.Request, sid string) 
 		sess.mu.Lock()
 		pending := sess.pending
 		sess.pending = nil
+		if sess.acked {
+			sess.ackSent = true
+		}
 		sess.mu.Unlock()
 
 		if len(pending) > 0 {
@@ -247,20 +261,22 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 	}
 
 	// The token was presented during the polling phase (namespace connect).
-	var token string
-	if h.authorize != nil {
-		ps := h.getSession(sid)
-		if ps != nil {
-			ps.mu.Lock()
-			token = ps.token
-			ps.mu.Unlock()
-		}
-		if ps == nil || !ps.isAuthed() {
-			_ = conn.Write(hctx, websocket.MessageText, []byte(`44{"message":"unauthorized"}`))
-			cancel()
-			conn.Close(websocket.StatusPolicyViolation, "unauthorized")
-			return
-		}
+	var token, ackSID string
+	ackSent := false
+	ps := h.getSession(sid)
+	if ps != nil {
+		ps.mu.Lock()
+		token, ackSID, ackSent = ps.token, ps.sidLocked(), ps.ackSent
+		ps.mu.Unlock()
+	}
+	if h.authorize != nil && (ps == nil || !ps.isAuthed()) {
+		_ = conn.Write(hctx, websocket.MessageText, []byte(`44{"message":"unauthorized"}`))
+		cancel()
+		conn.Close(websocket.StatusPolicyViolation, "unauthorized")
+		return
+	}
+	if ackSID == "" {
+		ackSID = uuid.New().String()
 	}
 
 	// Remove the polling session now that WS took over
@@ -270,14 +286,14 @@ func (h *Hub) handleWebSocket(w http.ResponseWriter, r *http.Request, sid string
 		h.sessionMu.Unlock()
 	}
 
-	// Socket.IO v4 namespace ack: must include "sid" for the client to fire
-	// its "connect" event and register event listeners. Bare "40" is insufficient.
-	newSID := uuid.New().String()
-	nsAck := fmt.Sprintf(`40{"sid":%q}`, newSID)
-	if err := conn.Write(hctx, websocket.MessageText, []byte(nsAck)); err != nil {
-		cancel()
-		conn.CloseNow()
-		return
+	// Socket.IO v4 namespace ack, unless the client already got it while
+	// polling (a second one would fire its "connect" event twice).
+	if !ackSent {
+		if err := conn.Write(hctx, websocket.MessageText, []byte(nsAck(ackSID))); err != nil {
+			cancel()
+			conn.CloseNow()
+			return
+		}
 	}
 
 	c := &wsClient{conn: conn, ctx: ctx, cancel: cancel, writeTimeout: h.writeTimeout, token: token, authedAt: time.Now()}
@@ -363,6 +379,17 @@ func (h *Hub) purgeSessions(now time.Time) {
 
 // SetAuthorizer installs the token validator used for Socket.IO connections.
 func (h *Hub) SetAuthorizer(fn func(token string) bool) { h.authorize = fn }
+
+// nsAck is the Socket.IO namespace connect acknowledgement.
+func nsAck(sid string) string { return fmt.Sprintf(`40{"sid":%q}`, sid) }
+
+// sidLocked returns the session's Socket.IO sid; s.mu must be held.
+func (s *pollSession) sidLocked() string {
+	if s.ackSID == "" {
+		s.ackSID = uuid.New().String()
+	}
+	return s.ackSID
+}
 
 func (s *pollSession) isAuthed() bool {
 	s.mu.Lock()
