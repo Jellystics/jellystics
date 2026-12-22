@@ -6,7 +6,15 @@ import styles from './charts.module.css'
 type Legend = { label: string; color: string; line?: boolean }[]
 type TableData = { columns: string[]; rows: (string | number)[][] }
 
-const csvCell = (v: string | number) => { const s = String(v); return /[",\r\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
+// A spreadsheet runs a cell starting with = + - @ (or a tab / CR) as a formula, and titles, user and library names come
+// from outside: such text gets a leading apostrophe, like the server's history.csv. Signed numbers are left alone.
+const FORMULA = /^[=+\-@\t\r]/
+const NUMBER = /^[+-]?\d[\d\s.,]*%?$/
+const csvCell = (v: string | number) => {
+  let s = String(v)
+  if (typeof v === 'string' && FORMULA.test(s) && !NUMBER.test(s)) s = `'${s}`
+  return /[",\r\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
 export const toCsv = (t: TableData) => [t.columns, ...t.rows].map((r) => r.map(csvCell).join(',')).join('\n')
 
 function download(name: string, table: TableData) {

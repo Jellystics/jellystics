@@ -36,6 +36,12 @@ it('ChartFrame always shows the chart, with its data as a screen-reader table', 
 it('toCsv escapes quotes, commas and newlines', () => {
   expect(toCsv({ columns: ['a', 'b'], rows: [['x"y', 'p,q'], ['l1\nl2', 3]] })).toBe('a,b\n"x""y","p,q"\n"l1\nl2",3')
 })
+it('toCsv neutralises text a spreadsheet would run as a formula, not numbers', () => {
+  const rows = [['=HYPERLINK("http://x")'], ['+1+1'], ['-2+3'], ['@SUM(A1)'], ['\tx'], [-5], ['+12 %'], ['-3,5'], ['Léa']]
+  expect(toCsv({ columns: ['=a'], rows }).split('\n')).toEqual([
+    "'=a", `"'=HYPERLINK(""http://x"")"`, "'+1+1", "'-2+3", "'@SUM(A1)", "'\tx", '-5', '+12 %', '"-3,5"', 'Léa',
+  ])
+})
 it('toCsv quotes carriage returns', () => {
   expect(toCsv({ columns: ['a'], rows: [['x\ry']] })).toBe('a\n"x\ry"')
 })
