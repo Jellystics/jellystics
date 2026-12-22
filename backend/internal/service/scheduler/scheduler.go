@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"sync"
 
@@ -37,6 +38,7 @@ type Scheduler struct {
 	mu         sync.Mutex // guards c and background (Reload runs from HTTP handlers)
 	c          *cron.Cron
 	background []backgroundJob
+	stopped    bool
 }
 
 // panicLogger reports job panics recovered by cron.Recover.
@@ -68,6 +70,9 @@ func New(repos *repository.Container, runner TaskRunner) *Scheduler {
 func (s *Scheduler) Start(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stopped {
+		return
+	}
 	s.stop()
 	// Recover: a panicking job must not crash the process.
 	s.c = cron.New(cron.WithChain(cron.Recover(panicLogger)))
@@ -86,6 +91,14 @@ func (s *Scheduler) Start(ctx context.Context) {
 		}
 		taskName := name
 		cronExpr := expr
+		// A stored expression that cannot be scheduled must not silently turn
+		// the task off: fall back to its default.
+		if err := ValidateCron(cronExpr); err != nil {
+			log.Printf("[scheduler] task %q: %v, using its default", taskName, err)
+			if cronExpr = optionalDefaultCron[taskName]; taskName == fullSyncTask {
+				cronExpr = defaultFullSyncCron
+			}
+		}
 		if _, err := s.c.AddFunc(cronExpr, func() {
 			if err := s.runner.RunByName(context.Background(), taskName); err != nil {
 				log.Printf("[scheduler] task %q failed: %v", taskName, err)
@@ -99,6 +112,34 @@ func (s *Scheduler) Start(ctx context.Context) {
 
 	s.c.Start()
 	log.Printf("[scheduler] started with %d task(s)", len(s.c.Entries()))
+}
+
+// ValidateCron reports whether expr can be scheduled (5 fields or @every etc.).
+func ValidateCron(expr string) (err error) {
+	// robfig/cron panics on a "TZ=..." prefix without a space.
+	defer func() {
+		if recover() != nil {
+			err = fmt.Errorf("invalid cron expression %q", expr)
+		}
+	}()
+	if _, err := cron.ParseStandard(expr); err != nil {
+		return fmt.Errorf("invalid cron expression %q: %w", expr, err)
+	}
+	return nil
+}
+
+// Stop ends scheduling for good (a later Reload does nothing). The returned
+// context is done once the running jobs have returned.
+func (s *Scheduler) Stop() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopped = true
+	if s.c == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		return ctx
+	}
+	return s.c.Stop()
 }
 
 // Reload stops the existing scheduler and restarts it with fresh settings from the DB.
@@ -160,14 +201,8 @@ func (s *Scheduler) loadTaskSettings(ctx context.Context) (map[string]string, er
 	if len(cfg.Settings) > 0 {
 		_ = json.Unmarshal(cfg.Settings, &settings)
 	}
-	if settings == nil {
-		return map[string]string{}, nil
-	}
-
+	// Absent on a fresh install: reading the nil maps gives the defaults.
 	tasks, _ := settings["Tasks"].(map[string]interface{})
-	if tasks == nil {
-		return map[string]string{}, nil
-	}
 
 	result := make(map[string]string)
 

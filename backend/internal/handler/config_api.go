@@ -13,6 +13,7 @@ import (
 	"github.com/Jellystics/Jellystics/internal/database/models"
 	"github.com/Jellystics/Jellystics/internal/repository"
 	"github.com/Jellystics/Jellystics/internal/service"
+	"github.com/Jellystics/Jellystics/internal/service/scheduler"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -689,6 +690,13 @@ func (h *ConfigApiHandler) SetTaskSettings(c *gin.Context) {
 	if err := c.ShouldBindJSON(&body); err != nil || body.TaskName == nil {
 		c.String(http.StatusBadRequest, "taskname is required")
 		return
+	}
+
+	if body.CronExpression != nil && *body.CronExpression != "" {
+		if err := scheduler.ValidateCron(*body.CronExpression); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 	}
 
 	settings, err := h.getSettings(c)

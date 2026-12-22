@@ -38,17 +38,16 @@ func TestLoadTaskSettings(t *testing.T) {
 		want         map[string]string
 	}{
 		{
-			// Empty settings object -> Tasks nil -> empty map.
-			// NOTE: Full Sync is NOT added on this path (verified against code).
+			// Fresh install: the full sync is scheduled with its default cron.
 			name:         "empty settings object",
 			settingsJSON: `{}`,
-			want:         map[string]string{},
+			want:         map[string]string{"Full Jellyfin Sync": defaultFullSyncCron},
 		},
 		{
-			// Settings present but no Tasks key -> empty map, no Full Sync.
+			// Settings present but no Tasks key -> the full sync still runs.
 			name:         "settings without Tasks key",
 			settingsJSON: `{"other":"value"}`,
-			want:         map[string]string{},
+			want:         map[string]string{"Full Jellyfin Sync": defaultFullSyncCron},
 		},
 		{
 			// Tasks present but empty -> Full Sync added with its default cron.
@@ -140,8 +139,8 @@ func TestLoadTaskSettings(t *testing.T) {
 }
 
 // TestLoadTaskSettings_EmptySettingsColumn covers the len(cfg.Settings)==0 path.
-// Config.Get reads ID=1; we set settings to an empty JSONB value to exercise the
-// "settings nil -> empty map" branch.
+// Config.Get reads ID=1; we set settings to an empty JSONB value: only the
+// full sync is scheduled.
 func TestLoadTaskSettings_NullSettingsBranch(t *testing.T) {
 	s, db := newScheduler(t)
 	// Persist an AppConfig with an explicitly empty settings body via Save so we
@@ -154,8 +153,8 @@ func TestLoadTaskSettings_NullSettingsBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadTaskSettings: %v", err)
 	}
-	if len(got) != 0 {
-		t.Errorf("empty settings -> result = %v, want empty map", got)
+	if len(got) != 1 || got[fullSyncTask] != defaultFullSyncCron {
+		t.Errorf("empty settings -> result = %v, want the default full sync", got)
 	}
 }
 
@@ -194,8 +193,8 @@ func TestBackgroundJobs_EnabledByDefault(t *testing.T) {
 
 	seedSettings(t, db, `{}`)
 	s.Start(ctx)
-	if n := len(s.c.Entries()); n != 1 {
-		t.Fatalf("entries = %d, want the background job", n)
+	if n := len(s.c.Entries()); n != 2 {
+		t.Fatalf("entries = %d, want Full Sync and the background job", n)
 	}
 
 	seedSettings(t, db, `{"Tasks":{"Jellystics Plugin Sync":{"enabled":false}}}`)
@@ -263,5 +262,29 @@ func TestBackgroundJob_PanicIsRecovered(t *testing.T) {
 			t.Fatalf("runs = %d, want the job to keep running after a panic", runs.Load())
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// An unusable stored expression falls back to the default instead of silently
+// turning the task off.
+func TestStart_InvalidCronFallsBackToDefault(t *testing.T) {
+	s, db := newScheduler(t)
+	seedSettings(t, db, `{"Tasks":{"Full Jellyfin Sync":{"cronExpression":"99 99 * * *"},"Backup":{"enabled":true,"cronExpression":"TZ=UTC"}}}`)
+	s.Start(context.Background())
+	defer s.Stop()
+	if n := len(s.c.Entries()); n != 2 {
+		t.Fatalf("entries = %d, want both tasks on their default", n)
+	}
+}
+
+func TestStop_PreventsALaterReload(t *testing.T) {
+	s, db := newScheduler(t)
+	seedSettings(t, db, `{}`)
+	s.Start(context.Background())
+	<-s.Stop().Done()
+	before := s.c
+	s.Reload(context.Background())
+	if s.c != before {
+		t.Error("Reload after Stop restarted the scheduler")
 	}
 }
