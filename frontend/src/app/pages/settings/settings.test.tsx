@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Toaster } from '@/ui'
 import { SettingsPage } from './SettingsPage'
+import { BackupSection } from './sections/BackupSection'
+import { TasksSection } from './sections/TasksSection'
 import type { SettingsSection } from './sections'
 
 let socketHandlers: Record<string, (d: unknown) => void> = {}
@@ -210,6 +212,115 @@ it('config: shows the server timezone, not the browser one', async () => {
   }
   renderSection('config')
   expect(await screen.findByText('Pacific/Auckland')).toBeInTheDocument()
+})
+
+it('tasks: the schedule switch and cron survive leaving and reopening the tab', async () => {
+  let cfg: { enabled: boolean; cronExpression?: string } = { enabled: false }
+  routes = {
+    'GET /api/getTasks': () => [{ name: 'Backup', displayName: 'Backup', running: false }],
+    'GET /api/getTaskSettings': () => ({ Backup: { ...cfg } }),
+    'POST /api/setTaskSettings': (c) => { const { taskname: _, ...next } = c.body as { taskname: string }; cfg = { ...cfg, ...next }; return { Backup: cfg } },
+  }
+  // Same staleTime as the app: a reopened tab renders from the cache.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+  const open = () => render(<QueryClientProvider client={client}><TasksSection /></QueryClientProvider>)
+
+  const first = open()
+  await userEvent.click(await screen.findByRole('switch'))
+  const cron = await screen.findByLabelText('app.settings.tasks.cron')
+  await userEvent.clear(cron); await userEvent.type(cron, '5 4 * * *')
+  await userEvent.click(screen.getByRole('button', { name: 'app.settings.action.save' }))
+  await waitFor(() => expect(cfg).toEqual({ enabled: true, cronExpression: '5 4 * * *' }))
+  first.unmount()
+
+  const second = open()
+  expect(await screen.findByRole('switch')).toHaveAttribute('aria-checked', 'true')
+  expect(screen.getByLabelText('app.settings.tasks.cron')).toHaveValue('5 4 * * *')
+  await userEvent.click(screen.getByRole('switch'))
+  await waitFor(() => expect(cfg.enabled).toBe(false))
+  second.unmount()
+
+  open()
+  expect(await screen.findByRole('switch')).toHaveAttribute('aria-checked', 'false')
+})
+
+it('tasks: a failed switch is rolled back', async () => {
+  routes = {
+    'GET /api/getTasks': () => [{ name: 'Backup', displayName: 'Backup', running: false }],
+    'GET /api/getTaskSettings': () => ({ Backup: { enabled: false } }),
+    'POST /api/setTaskSettings': () => new Response('', { status: 500 }),
+  }
+  renderSection('tasks')
+  const sw = await screen.findByRole('switch')
+  await userEvent.click(sw)
+  expect(await screen.findByText('app.settings.saveError')).toBeInTheDocument()
+  await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'false'))
+})
+
+it('tasks: says a task is already running on 409', async () => {
+  routes = {
+    'GET /api/getTasks': () => [{ name: 'Backup', displayName: 'Backup', running: false }],
+    'GET /api/getTaskSettings': () => ({}),
+    'POST /api/runTask/Backup': () => new Response('{"error":"another task is already running, try again when it is finished"}', { status: 409 }),
+  }
+  renderSection('tasks')
+  await userEvent.click(await screen.findByRole('button', { name: 'app.settings.tasks.run' }))
+  expect(await screen.findByText('app.settings.tasks.busy')).toBeInTheDocument()
+})
+
+it('tasks: shows an error instead of default schedules when the settings cannot be loaded', async () => {
+  routes = {
+    'GET /api/getTasks': () => [{ name: 'Backup', displayName: 'Backup', running: false }],
+    'GET /api/getTaskSettings': () => new Response('', { status: 500 }),
+  }
+  renderSection('tasks')
+  expect(await screen.findByText('app.error.generic')).toBeInTheDocument()
+  expect(screen.queryByRole('switch')).toBeNull()
+})
+
+it('config: shows an error instead of "all tracked" when the untracked users cannot be loaded', async () => {
+  routes = {
+    ...pluginRoutes,
+    'GET /api/getconfig': () => ({}),
+    'GET /api/TrackedLibraries': () => [], 'GET /api/users': () => [{ Id: 'u1', Name: 'Léa' }],
+    'GET /api/UntrackedUsers': () => new Response('', { status: 500 }),
+  }
+  renderSection('config')
+  expect(await screen.findByText('app.error.generic')).toBeInTheDocument()
+  expect(screen.queryByRole('switch', { name: 'Léa' })).toBeNull()
+})
+
+it('backup: the saved log retention is shown again after leaving the tab', async () => {
+  let days = 30
+  routes = {
+    'GET /backup/files': () => [],
+    'GET /api/getconfig': () => ({ settings: { KeepLogsForDays: days } }),
+    'POST /api/setconfig': (c) => { days = (c.body as { KeepLogsForDays: number }).KeepLogsForDays; return {} },
+  }
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+  const open = () => render(<QueryClientProvider client={client}><BackupSection /></QueryClientProvider>)
+  const first = open()
+  const input = await screen.findByLabelText('app.settings.backup.keepDays')
+  await waitFor(() => expect(screen.getByRole('button', { name: 'app.settings.action.save' })).toBeEnabled())
+  await userEvent.clear(input); await userEvent.type(input, '7')
+  await userEvent.click(screen.getByRole('button', { name: 'app.settings.action.save' }))
+  await waitFor(() => expect(hit('GET', '/api/getconfig')).toHaveLength(2))
+  first.unmount()
+  open()
+  expect(await screen.findByLabelText('app.settings.backup.keepDays')).toHaveValue(7)
+})
+
+it('backup: an uploaded file appears in the list', async () => {
+  let files: { name: string; size: number; datecreated: string }[] = []
+  routes = {
+    'GET /backup/files': () => files,
+    'GET /api/getconfig': () => ({}),
+    'POST /backup/upload': () => { files = [{ name: 'old.json', size: 10, datecreated: '2026-01-02T03:04:05Z' }]; return { fileName: 'old.json' } },
+  }
+  renderSection('backup')
+  await screen.findByText('app.settings.backup.empty')
+  await userEvent.upload(screen.getByTestId('backup-file'), new File(['{}'], 'old.json', { type: 'application/json' }))
+  expect(await screen.findByText('old.json')).toBeInTheDocument()
 })
 
 it('tasks: imports a Playback Reporting file', async () => {

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Upload } from 'lucide-react'
 import { Badge, Button, Card, CardBody, CardHeader, EmptyState, ErrorState, Field, Input, Skeleton, Switch, toast } from '@/ui'
-import { apiFetch } from '@/lib/api'
+import { ApiError, apiFetch } from '@/lib/api'
 import { useSocketEvent } from '@/lib/socket'
 import { asArray, enc, errorMessage, formatDateTime, uploadFile } from '../net'
 import styles from '../SettingsPage.module.css'
@@ -20,25 +20,35 @@ const DEFAULT_CRON: Record<string, string> = {
   'Jellyfin Playback Reporting Plugin Sync': '0 4 * * *',
 }
 const CRON_RE = /^\s*\S+(\s+\S+){4}\s*$/
+const SETTINGS_KEY = ['settings', 'taskSettings'] as const
 
 function TaskRow({ task, cfg, onRun }: { task: Task; cfg?: TaskCfg; onRun: () => void }) {
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
   const always = task.name === ALWAYS_ENABLED
-  const [enabled, setEnabled] = useState(always || !!cfg?.enabled)
-  const [cron, setCron] = useState(cfg?.cronExpression || DEFAULT_CRON[task.name] || '0 * * * *')
+  // The query cache is the only source of truth; `draft` holds the cron field while it is being edited.
+  const enabled = always || !!cfg?.enabled
+  const [draft, setDraft] = useState<string | null>(null)
+  const cron = draft ?? (cfg?.cronExpression || DEFAULT_CRON[task.name] || '0 * * * *')
   const [touched, setTouched] = useState(false)
   const cronError = touched && !CRON_RE.test(cron) ? t('app.settings.tasks.cronInvalid') : undefined
   const post = (body: Record<string, unknown>) => apiFetch('/api/setTaskSettings', { method: 'POST', body: { taskname: task.name, ...body } })
+  const patch = (next: TaskCfg) => qc.setQueryData<Record<string, TaskCfg>>(SETTINGS_KEY, (all) => ({ ...all, [task.name]: { ...all?.[task.name], ...next } }))
   const saveCron = useMutation({
-    mutationFn: () => post({ cronExpression: cron.trim() }),
-    onSuccess: () => { toast.success(t('app.settings.tasks.cronSaved')); qc.invalidateQueries({ queryKey: ['settings', 'taskSettings'] }) },
+    mutationFn: (expr: string) => post({ cronExpression: expr }),
+    onSuccess: (_, expr) => {
+      patch({ cronExpression: expr })
+      setDraft(null)
+      toast.success(t('app.settings.tasks.cronSaved'))
+      void qc.invalidateQueries({ queryKey: SETTINGS_KEY })
+    },
     onError: (e) => toast.error(errorMessage(e, t('app.settings.saveError'))),
   })
   const toggle = useMutation({
     mutationFn: (v: boolean) => post({ enabled: v }),
-    onMutate: (v) => setEnabled(v),
-    onError: (e, v) => { setEnabled(!v); toast.error(errorMessage(e, t('app.settings.saveError'))) },
+    onMutate: async (v) => { await qc.cancelQueries({ queryKey: SETTINGS_KEY }); patch({ enabled: v }) },
+    onError: (e, v) => { patch({ enabled: !v }); toast.error(errorMessage(e, t('app.settings.saveError'))) },
+    onSettled: () => qc.invalidateQueries({ queryKey: SETTINGS_KEY }),
   })
   const id = `cron-${task.name.replace(/\W+/g, '-')}`
   return (
@@ -54,10 +64,10 @@ function TaskRow({ task, cfg, onRun }: { task: Task; cfg?: TaskCfg; onRun: () =>
           : <Button size="sm" onClick={onRun}>{t('app.settings.tasks.run')}</Button>}
       </div>
       {enabled && (
-        <form className={styles.row} onSubmit={(e) => { e.preventDefault(); setTouched(true); if (CRON_RE.test(cron)) saveCron.mutate() }}>
+        <form className={styles.row} onSubmit={(e) => { e.preventDefault(); setTouched(true); if (CRON_RE.test(cron)) saveCron.mutate(cron.trim()) }}>
           <div className={styles.grow}>
             <Field label={t('app.settings.tasks.cron')} htmlFor={id} error={cronError} hint={t('app.settings.tasks.cronHint')}>
-              <Input id={id} className={styles.mono} value={cron} onChange={(e) => setCron(e.target.value)} />
+              <Input id={id} className={styles.mono} value={cron} onChange={(e) => setDraft(e.target.value)} />
             </Field>
           </div>
           <Button type="submit" size="sm" variant="primary" disabled={saveCron.isPending}>{t('app.settings.action.save')}</Button>
@@ -96,7 +106,7 @@ export function TasksSection() {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const tasks = useQuery({ queryKey: ['settings', 'tasks'], queryFn: () => apiFetch<Task[]>('/api/getTasks'), refetchInterval: 10_000 })
-  const cfgs = useQuery({ queryKey: ['settings', 'taskSettings'], queryFn: () => apiFetch<Record<string, TaskCfg>>('/api/getTaskSettings') })
+  const cfgs = useQuery({ queryKey: SETTINGS_KEY, queryFn: () => apiFetch<Record<string, TaskCfg>>('/api/getTaskSettings') })
   const [logs, setLogs] = useState<string[]>([])
   const term = useRef<HTMLDivElement>(null)
   useSocketEvent('TaskLog', (msg) => {
@@ -106,7 +116,8 @@ export function TasksSection() {
   const run = useMutation({
     mutationFn: (name: string) => apiFetch(`/api/runTask/${enc(name)}`, { method: 'POST' }),
     onSuccess: () => { toast.info(t('app.settings.tasks.started')); qc.invalidateQueries({ queryKey: ['settings', 'tasks'] }) },
-    onError: (e) => toast.error(errorMessage(e, t('app.settings.saveError'))),
+    // Manual runs are refused (409) while another task runs or waits.
+    onError: (e) => toast.error(e instanceof ApiError && e.status === 409 ? t('app.settings.tasks.busy') : errorMessage(e, t('app.settings.saveError'))),
   })
   const list = asArray<Task>(tasks.data)
   const settings = cfgs.data && !Array.isArray(cfgs.data) ? cfgs.data : {}
@@ -116,7 +127,7 @@ export function TasksSection() {
       <Card>
         <CardHeader title={t('app.settings.tasks.title')} subtitle={t('app.settings.tasks.subtitle')} />
         <CardBody>
-          {tasks.isError ? <ErrorState title={t('app.error.generic')} onRetry={() => tasks.refetch()} />
+          {tasks.isError || (cfgs.isError && !cfgs.data) ? <ErrorState title={t('app.error.generic')} onRetry={() => { void tasks.refetch(); void cfgs.refetch() }} />
             : tasks.isLoading || cfgs.isLoading ? <Skeleton height={120} radius="md" />
             : list.length === 0 ? <EmptyState title={t('app.settings.tasks.empty')} />
             : <ul className={styles.list} style={{ listStyle: 'none', margin: 0, padding: 0 }}>

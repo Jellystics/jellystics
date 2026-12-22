@@ -103,12 +103,15 @@ function TrackingCard() {
   const libList = asArray<TrackedLibrary>(libs.data)
   const userList = asArray<UserLite>(users.data)
   const excluded = new Set(asArray<string>(untracked.data))
+  // A failed list must not read as "no libraries" or "every user tracked".
+  const failed = [libs, users, untracked].filter((q) => q.isError && !q.data)
 
   return (
     <Card>
       <CardHeader title={t('app.settings.config.tracking')} subtitle={t('app.settings.config.trackingHint')} />
       <CardBody>
-        {libs.isLoading || users.isLoading ? <Skeleton height={80} radius="md" /> : (
+        {failed.length > 0 ? <ErrorState title={t('app.error.generic')} onRetry={() => failed.forEach((q) => { void q.refetch() })} />
+          : libs.isLoading || users.isLoading || untracked.isLoading ? <Skeleton height={80} radius="md" /> : (
           <div className={styles.stack}>
             <div>
               <div className={styles.name}>{t('app.settings.config.libraries')}</div>

@@ -12,6 +12,7 @@ interface BackupRaw { name: string; size: number; datecreated: string }
 
 function KeepLogsCard() {
   const { t } = useTranslation()
+  const qc = useQueryClient()
   const cfg = useQuery({ queryKey: ['settings', 'config'], queryFn: () => apiFetch<{ app_url?: string; settings?: { KeepLogsForDays?: number } }>('/api/getconfig') })
   const [days, setDays] = useState('30')
   useEffect(() => { const d = cfg.data?.settings?.KeepLogsForDays; if (d) setDays(String(d)) }, [cfg.data])
@@ -20,7 +21,8 @@ function KeepLogsCard() {
   const ready = cfg.isSuccess
   const save = useMutation({
     mutationFn: () => apiFetch('/api/setconfig', { method: 'POST', body: { KeepLogsForDays: n, app_url: cfg.data?.app_url ?? '' } }),
-    onSuccess: () => toast.success(t('app.settings.saved')),
+    // Without this the cached config would show the previous value on the next visit.
+    onSuccess: () => { toast.success(t('app.settings.saved')); void qc.invalidateQueries({ queryKey: ['settings', 'config'] }) },
     onError: (e) => toast.error(errorMessage(e, t('app.settings.saveError'))),
   })
   return (
