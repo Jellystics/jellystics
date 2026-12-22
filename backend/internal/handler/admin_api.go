@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
-	"strings"
+	"slices"
 
 	"github.com/Jellystics/Jellystics/internal/repository"
 	"github.com/gin-gonic/gin"
@@ -46,108 +48,30 @@ func NewAdminApiHandler(repos *repository.Container, db *gorm.DB) *AdminApiHandl
 // DELETE /api/item/purge
 // Body: { "id": "<uuid>", "withActivity": true|false }
 func (h *AdminApiHandler) PurgeItem(c *gin.Context) {
-	var body struct {
-		Id           string `json:"id"`
-		WithActivity bool   `json:"withActivity"`
-	}
-	if err := c.ShouldBindJSON(&body); err != nil || body.Id == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "id is required"})
-		return
-	}
-	id := body.Id
-	db := h.db
-
-	// Check if there is a library item with this id.
-	type idRow struct{ Id string }
-	var libItems []idRow
-	db.Raw(`SELECT "Id" FROM jf_library_items WHERE "Id" = ?`, id).Scan(&libItems)
-
-	// Get seasons associated with this id (as series or directly).
-	type seasonRow struct {
-		Id       string
-		Archived bool
-	}
-	var seasons []seasonRow
-	db.Raw(`SELECT "Id", archived FROM jf_library_seasons WHERE "SeriesId" = ? OR "Id" = ?`, id, id).Scan(&seasons)
-
-	itemArchived := len(libItems) == 0 || func() bool {
-		var r struct{ Archived bool }
-		db.Raw(`SELECT archived FROM jf_library_items WHERE "Id" = ?`, id).Scan(&r)
-		return r.Archived
-	}()
-
-	if len(seasons) > 0 {
-		for _, season := range seasons {
-			// Delete archived episodes for each season (or all if season/item is archived).
-			episodeQuery := `DELETE FROM jf_library_episodes WHERE "SeasonId" = ?`
-			if !season.Archived && !itemArchived {
-				episodeQuery += ` AND archived = true`
-			}
-			db.Exec(episodeQuery, season.Id)
-			// Delete the season itself if archived.
-			if season.Archived || itemArchived {
-				db.Exec(`DELETE FROM jf_library_seasons WHERE "Id" = ?`, season.Id)
-			}
-		}
-	} else {
-		// Try as episode.
-		var archivedEpisodes []struct{ EpisodeId *string }
-		db.Raw(`SELECT "EpisodeId" FROM jf_library_episodes WHERE "EpisodeId" = ? AND archived = true`, id).Scan(&archivedEpisodes)
-		if len(archivedEpisodes) > 0 {
-			db.Exec(`DELETE FROM jf_library_episodes WHERE "EpisodeId" = ? AND archived = true`, id)
-		}
-		if itemArchived && len(libItems) > 0 {
-			db.Exec(`DELETE FROM jf_library_episodes WHERE "SeriesId" = ?`, id)
-			db.Exec(`DELETE FROM jf_library_seasons WHERE "SeriesId" = ?`, id)
-			db.Exec(`DELETE FROM jf_library_items WHERE "Id" = ?`, id)
-		}
-	}
-
-	if body.WithActivity {
-		// Collect episode IDs from seasons.
-		var episodeIds []string
-		if len(seasons) > 0 {
-			for _, s := range seasons {
-				var eids []struct{ Id string }
-				db.Raw(`SELECT "Id" FROM jf_library_episodes WHERE "SeasonId" = ?`, s.Id).Scan(&eids)
-				for _, e := range eids {
-					episodeIds = append(episodeIds, e.Id)
-				}
-			}
-		}
-		var seasonIds []string
-		for _, s := range seasons {
-			seasonIds = append(seasonIds, s.Id)
-		}
-		h.deletePlaybackForItem(db, id, episodeIds, seasonIds)
-	}
-
-	// Refresh materialized views.
-	_ = repository.RefreshStatsViews(db)
-	c.JSON(http.StatusOK, gin.H{"message": "item purged successfully"})
+	h.purge(c, "item purged successfully", purgeItem)
 }
 
 // DELETE /api/library/purge
 // Body: { "id": "<uuid>", "withActivity": true|false }
 func (h *AdminApiHandler) PurgeLibrary(c *gin.Context) {
-	var body struct {
-		Id           string `json:"id"`
-		WithActivity bool   `json:"withActivity"`
-	}
-	if err := c.ShouldBindJSON(&body); err != nil || body.Id == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "id is required"})
-		return
-	}
-
-	h.purgeLibraryItems(body.Id, body.WithActivity, true)
-	h.db.Exec(`DELETE FROM jf_libraries WHERE "Id" = ?`, body.Id)
-	_ = repository.RefreshStatsViews(h.db)
-	c.JSON(http.StatusOK, gin.H{"message": "library purged successfully"})
+	h.purge(c, "library purged successfully", func(tx *gorm.DB, id string, withActivity bool) error {
+		if err := purgeLibraryItems(tx, id, withActivity, true); err != nil {
+			return err
+		}
+		return tx.Exec(`DELETE FROM jf_libraries WHERE "Id" = ?`, id).Error
+	})
 }
 
 // DELETE /api/libraryItems/purge
 // Body: { "id": "<uuid>", "withActivity": true|false }
 func (h *AdminApiHandler) PurgeLibraryItems(c *gin.Context) {
+	h.purge(c, "library items purged successfully", func(tx *gorm.DB, id string, withActivity bool) error {
+		return purgeLibraryItems(tx, id, withActivity, false)
+	})
+}
+
+// purge runs one of the purges above in a transaction: all of it or nothing.
+func (h *AdminApiHandler) purge(c *gin.Context, done string, run func(tx *gorm.DB, id string, withActivity bool) error) {
 	var body struct {
 		Id           string `json:"id"`
 		WithActivity bool   `json:"withActivity"`
@@ -157,101 +81,195 @@ func (h *AdminApiHandler) PurgeLibraryItems(c *gin.Context) {
 		return
 	}
 
-	h.purgeLibraryItems(body.Id, body.WithActivity, false)
+	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		return run(tx, body.Id, body.WithActivity)
+	})
+	if err != nil {
+		log.Printf("purge %s %q: %v", c.FullPath(), body.Id, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "purge failed, nothing was deleted"})
+		return
+	}
+	if body.WithActivity {
+		ResetStatsCaches()
+	}
+	// Refresh materialized views.
 	_ = repository.RefreshStatsViews(h.db)
-	c.JSON(http.StatusOK, gin.H{"message": "library items purged successfully"})
+	c.JSON(http.StatusOK, gin.H{"message": done})
+}
+
+type purgeRow struct {
+	Id       string
+	Archived bool
+}
+
+// purgeItem removes the archived parts of a series, season, movie or episode.
+func purgeItem(tx *gorm.DB, id string, withActivity bool) error {
+	var libItems []purgeRow
+	if err := tx.Raw(`SELECT "Id", archived FROM jf_library_items WHERE "Id" = ?`, id).Scan(&libItems).Error; err != nil {
+		return err
+	}
+	itemArchived := len(libItems) == 0 || libItems[0].Archived
+
+	// Get seasons associated with this id (as series or directly).
+	var seasons []purgeRow
+	if err := tx.Raw(`SELECT "Id", archived FROM jf_library_seasons WHERE "SeriesId" = ? OR "Id" = ?`, id, id).Scan(&seasons).Error; err != nil {
+		return err
+	}
+	var seasonIds []string
+	for _, s := range seasons {
+		seasonIds = append(seasonIds, s.Id)
+	}
+	// Collected before the catalog rows go; id itself may be an episode.
+	episodeIds := []string{id}
+	if len(seasonIds) > 0 {
+		var ids []string
+		if err := tx.Raw(`SELECT "Id" FROM jf_library_episodes WHERE "SeasonId" IN ?`, seasonIds).Scan(&ids).Error; err != nil {
+			return err
+		}
+		episodeIds = append(episodeIds, ids...)
+	}
+
+	var stmts []string
+	for _, season := range seasons {
+		// Delete archived episodes for each season (or all if season/item is archived).
+		all := season.Archived || itemArchived
+		q := `DELETE FROM jf_library_episodes WHERE "SeasonId" = ?`
+		if !all {
+			q += ` AND archived = true`
+		}
+		if err := tx.Exec(q, season.Id).Error; err != nil {
+			return err
+		}
+		if all {
+			if err := tx.Exec(`DELETE FROM jf_library_seasons WHERE "Id" = ?`, season.Id).Error; err != nil {
+				return err
+			}
+		}
+	}
+	if len(seasons) == 0 {
+		// Try as episode.
+		stmts = append(stmts, `DELETE FROM jf_library_episodes WHERE ("Id" = @id OR "EpisodeId" = @id) AND archived = true`)
+	}
+	if itemArchived && len(libItems) > 0 {
+		stmts = append(stmts,
+			`DELETE FROM jf_library_episodes WHERE "SeriesId" = @id`,
+			`DELETE FROM jf_library_seasons WHERE "SeriesId" = @id`,
+			`DELETE FROM jf_library_items WHERE "Id" = @id`)
+	}
+	for _, q := range stmts {
+		if err := tx.Exec(q, sql.Named("id", id)).Error; err != nil {
+			return err
+		}
+	}
+
+	if !withActivity {
+		return nil
+	}
+	return deletePlayback(tx, []string{id}, episodeIds, seasonIds)
 }
 
 // purgeLibraryItems replicates the Node.js purgeLibraryItems() helper.
 // purgeAll=true deletes all items; purgeAll=false deletes only archived ones.
-func (h *AdminApiHandler) purgeLibraryItems(libraryId string, withActivity bool, purgeAll bool) {
-	db := h.db
-
-	type itemRow struct {
-		Id       string
-		Archived bool
+func purgeLibraryItems(tx *gorm.DB, libraryId string, withActivity bool, purgeAll bool) error {
+	var items []purgeRow
+	if err := tx.Raw(`SELECT "Id", archived FROM jf_library_items WHERE "ParentId" = ?`, libraryId).Scan(&items).Error; err != nil {
+		return err
 	}
-	var items []itemRow
-	db.Raw(`SELECT "Id", archived FROM jf_library_items WHERE "ParentId" = ?`, libraryId).Scan(&items)
 
-	var allSeasonIds []string
-	var allEpisodeIds []string
+	var deletedItemIds, allSeasonIds, allEpisodeIds []string
 
 	for _, item := range items {
-		type seasonRow struct {
-			Id       string
-			Archived bool
+		if purgeAll || item.Archived {
+			deletedItemIds = append(deletedItemIds, item.Id)
 		}
-		var seasons []seasonRow
+
+		var seasons []purgeRow
 		seasonQuery := `SELECT "Id", archived FROM jf_library_seasons WHERE "SeriesId" = ?`
 		if !item.Archived && !purgeAll {
 			seasonQuery += ` AND archived = true`
 		}
-		db.Raw(seasonQuery, item.Id).Scan(&seasons)
+		if err := tx.Raw(seasonQuery, item.Id).Scan(&seasons).Error; err != nil {
+			return err
+		}
 
 		for _, season := range seasons {
 			allSeasonIds = append(allSeasonIds, season.Id)
 
-			var episodeIds []struct{ Id string }
+			var episodeIds []string
 			epQuery := `SELECT "Id" FROM jf_library_episodes WHERE "SeasonId" = ?`
 			if !item.Archived && !season.Archived && !purgeAll {
 				epQuery += ` AND archived = true`
 			}
-			db.Raw(epQuery, season.Id).Scan(&episodeIds)
-			for _, e := range episodeIds {
-				allEpisodeIds = append(allEpisodeIds, e.Id)
+			if err := tx.Raw(epQuery, season.Id).Scan(&episodeIds).Error; err != nil {
+				return err
 			}
+			allEpisodeIds = append(allEpisodeIds, episodeIds...)
 		}
 
 		if len(seasons) == 0 {
 			// No seasons — try episodes directly under series.
-			var episodeIds []struct{ Id string }
+			var episodeIds []string
 			epQuery := `SELECT "Id" FROM jf_library_episodes WHERE "SeriesId" = ?`
 			if !item.Archived && !purgeAll {
 				epQuery += ` AND archived = true`
 			}
-			db.Raw(epQuery, item.Id).Scan(&episodeIds)
-			for _, e := range episodeIds {
-				allEpisodeIds = append(allEpisodeIds, e.Id)
+			if err := tx.Raw(epQuery, item.Id).Scan(&episodeIds).Error; err != nil {
+				return err
 			}
+			allEpisodeIds = append(allEpisodeIds, episodeIds...)
 		}
 	}
 
-	// Delete episodes.
-	if len(allEpisodeIds) > 0 {
-		db.Exec(`DELETE FROM jf_library_episodes WHERE "Id" IN ?`, allEpisodeIds)
+	if err := execIn(tx, `DELETE FROM jf_library_episodes WHERE "Id" IN ?`, allEpisodeIds); err != nil {
+		return err
 	}
-	// Delete seasons.
-	if len(allSeasonIds) > 0 {
-		db.Exec(`DELETE FROM jf_library_seasons WHERE "Id" IN ?`, allSeasonIds)
+	if err := execIn(tx, `DELETE FROM jf_library_seasons WHERE "Id" IN ?`, allSeasonIds); err != nil {
+		return err
 	}
 	// Delete library items.
 	itemsQuery := `DELETE FROM jf_library_items WHERE "ParentId" = ?`
 	if !purgeAll {
 		itemsQuery += ` AND archived = true`
 	}
-	db.Exec(itemsQuery, libraryId)
-
-	if withActivity {
-		h.deletePlaybackForItem(db, libraryId, allEpisodeIds, allSeasonIds)
+	if err := tx.Exec(itemsQuery, libraryId).Error; err != nil {
+		return err
 	}
+
+	if !withActivity {
+		return nil
+	}
+	if purgeAll {
+		// Tracks are not library items: their plays go by track id.
+		if err := tx.Exec(`DELETE FROM jf_playback_activity WHERE "ItemId" IN
+			(SELECT "Id" FROM jf_music_tracks WHERE "LibraryId" = ?)`, libraryId).Error; err != nil {
+			return err
+		}
+	}
+	return deletePlayback(tx, deletedItemIds, allEpisodeIds, allSeasonIds)
 }
 
-// deletePlaybackForItem removes playback_activity rows related to a purged item.
-func (h *AdminApiHandler) deletePlaybackForItem(db *gorm.DB, itemId string, episodeIds, seasonIds []string) {
-	parts := []string{`"NowPlayingItemId" = ?`}
-	args := []interface{}{itemId}
-
-	if len(episodeIds) > 0 {
-		db.Exec(`DELETE FROM jf_playback_activity WHERE "EpisodeId" IN ?`, episodeIds)
+// execIn runs query once per batch of ids, within PostgreSQL's parameter limit.
+func execIn(tx *gorm.DB, query string, ids []string) error {
+	for batch := range slices.Chunk(ids, 10_000) {
+		if err := tx.Exec(query, batch).Error; err != nil {
+			return err
+		}
 	}
-	if len(seasonIds) > 0 {
-		db.Exec(`DELETE FROM jf_playback_activity WHERE "SeasonId" IN ?`, seasonIds)
-	}
+	return nil
+}
 
-	query := `DELETE FROM jf_playback_activity WHERE ` + strings.Join(parts, " OR ")
-	db.Exec(query, args...)
-	ResetStatsCaches()
+// deletePlayback removes the plays of purged items (movie, series or album),
+// episodes and seasons.
+func deletePlayback(tx *gorm.DB, itemIds, episodeIds, seasonIds []string) error {
+	for _, d := range []struct {
+		column string
+		ids    []string
+	}{{"NowPlayingItemId", itemIds}, {"EpisodeId", episodeIds}, {"SeasonId", seasonIds}} {
+		if err := execIn(tx, `DELETE FROM jf_playback_activity WHERE "`+d.column+`" IN ?`, d.ids); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // POST /api/deletePlaybackActivity
