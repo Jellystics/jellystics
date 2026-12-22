@@ -23,7 +23,9 @@ const open = (q = '') => renderPage(<UserPage />, { path: `/users/u2${q}`, route
 it('shows logins with failed attempts (admin view) and the measured finished-views foot', async () => {
   const api = stubFetch(base(LOGINS))
   open('?from=2026-11-01&to=2026-11-23')
-  const logins = (await screen.findByRole('heading', { name: 'app.plugin.logins.title' })).closest('section')!
+  // Wait with a text query: polling a role query on a page this large costs most of the wait budget under load.
+  const logins = (await screen.findByText('app.plugin.logins.title')).closest('section')!
+  expect(within(logins).getByRole('heading', { name: 'app.plugin.logins.title' })).toBeInTheDocument()
   expect(within(logins).getByText('14')).toBeInTheDocument()
   expect(screen.getByText('app.plugin.logins.failed')).toBeInTheDocument()
   expect(screen.getAllByText('Shield')).toHaveLength(2) // devices table + logins table
@@ -37,7 +39,8 @@ it('shows logins with failed attempts (admin view) and the measured finished-vie
 it('never shows failed attempts when the API withholds them (non-admin)', async () => {
   stubFetch(base({ ...LOGINS, failed: null }))
   open()
-  expect(await screen.findByRole('heading', { name: 'app.plugin.logins.title' })).toBeInTheDocument()
+  await screen.findByText('app.plugin.logins.title')
+  expect(screen.getByRole('heading', { name: 'app.plugin.logins.title' })).toBeInTheDocument()
   expect(screen.queryByText('app.plugin.logins.failed')).toBeNull()
 })
 

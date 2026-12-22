@@ -37,9 +37,10 @@ it('renders the header, tiles and overview widgets', async () => {
 it('compares with another user through ?vs=', async () => {
   const api = stubFetch(base())
   renderPage(<UserPage />, { path: '/users/u2?vs=u1&compare=1', route })
-  expect(await screen.findByRole('link', { name: /Céline/ })).toHaveAttribute('href', '/users/u1?compare=1')
+  // Wait for the comparison itself (cheap text query), then check the link by role.
+  expect(await screen.findByText('app.userPage.compare.seriesShare')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: /Céline/ })).toHaveAttribute('href', '/users/u1?compare=1')
   expect(api.calls('/api/v2/users/u1')).toHaveLength(1)
-  expect(screen.getByText('app.userPage.compare.seriesShare')).toBeInTheDocument()
 })
 
 it('switches tabs through ?tab= (taste, history filtered by user)', async () => {

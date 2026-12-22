@@ -1,5 +1,10 @@
 import '@testing-library/jest-dom/vitest'
+import { configure } from '@testing-library/react'
 import { createElement } from 'react'
+
+// Deadline of findBy* / waitFor (1 s by default). A page test renders thousands of elements after several mocked
+// round trips, while every core runs other test files; a passing wait still returns as soon as the element shows up.
+configure({ asyncUtilTimeout: 5_000 })
 
 // jsdom has no matchMedia
 if (!window.matchMedia) {
