@@ -1189,9 +1189,12 @@ func TestRealistic_Security_WebSocketRequiresSession(t *testing.T) {
 	// 3. A session revoked at logout can no longer open a socket.
 	sid := rsHandshake(t, srv.URL)
 	rsConnect(t, srv.URL, sid, `40{"token":"`+tok+`"}`)
-	if got := rsPoll(t, srv.URL, sid); got != "40" {
+	if got := rsPoll(t, srv.URL, sid); !strings.HasPrefix(got, `40{"sid":`) {
 		t.Fatalf("valid session refused: %q", got)
 	}
+	// Upgrade a session whose ack was not polled yet: the socket acks it.
+	sid = rsHandshake(t, srv.URL)
+	rsConnect(t, srv.URL, sid, `40{"token":"`+tok+`"}`)
 	c, first := rsUpgrade(t, srv.URL, sid)
 	if !strings.HasPrefix(first, "40") {
 		t.Fatalf("valid session cannot upgrade: %q", first)
