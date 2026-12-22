@@ -21,7 +21,7 @@ export function SessionTimeline({ fromHour, toHour, rows }: { fromHour: number; 
 
   return (
     <div className={styles.chart} ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={t('app.chart.timeline')}>
+      <svg width={width} height={height} {...tip.svg} aria-label={t('app.chart.timeline')}>
         {Array.from({ length: Math.max(0, toHour - fromHour) + 1 }, (_, k) => fromHour + k).map((h) => (
           <g key={h}>
             <line x1={x(h)} x2={x(h)} y1={top - 4} y2={height} stroke="var(--grid)" />

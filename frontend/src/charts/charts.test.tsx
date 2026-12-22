@@ -2,9 +2,9 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { LineChart, Columns, ChartFrame } from '@/charts'
 import { toCsv } from './ChartFrame'
 
-it('LineChart is an accessible image with one hit zone per label', () => {
+it('LineChart is a named group with one hit zone per label', () => {
   const { container } = render(<div style={{ width: 600 }}><LineChart labels={['a', 'b', 'c']} series={[{ name: 'Temps', color: 'var(--accent)', values: [1, 3, 2] }]} /></div>)
-  expect(screen.getByRole('img', { name: 'Temps' })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: 'Temps' })).toBeInTheDocument()
   expect(container.querySelectorAll('[data-hit]')).toHaveLength(3)
 })
 it('Columns emphasis labels the emphasised bar only', () => {

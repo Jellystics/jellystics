@@ -31,7 +31,7 @@ export function Columns({ labels, values, name, color = 'var(--accent)', emphasi
 
   return (
     <div className={styles.chart} ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={name}>
+      <svg width={width} height={height} {...tip.svg} aria-label={name}>
         {ticks && makeTicks(ymax).map((v) => (
           <g key={v}>
             <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke="var(--grid)" />

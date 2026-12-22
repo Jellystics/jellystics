@@ -26,7 +26,7 @@ export function Matrix({ rows, cols, values, unit, labelWidth = 120, width = 440
   return (
     // Drawn at natural size and scrolled when the container is narrower, so text never shrinks below its 11px design size.
     <div className={styles.chart} style={{ overflowX: 'auto' }}>
-      <svg viewBox={`0 0 ${natural} ${height}`} width={natural} height={height} style={{ display: 'block' }} role="img" aria-label={t('app.chart.matrix')}>
+      <svg viewBox={`0 0 ${natural} ${height}`} width={natural} height={height} style={{ display: 'block' }} {...tip.svg} aria-label={t('app.chart.matrix')}>
         {cols.map((c, j) => <text key={j} x={labelWidth + j * cw + cw / 2} y={14} textAnchor="middle">{c}</text>)}
         {rows.map((r, i) => (
           <g key={i}>
@@ -39,7 +39,7 @@ export function Matrix({ rows, cols, values, unit, labelWidth = 120, width = 440
               return (
                 <g key={j}>
                   <rect
-                    x={x} y={y} width={cw - 2} height={ch - 2} rx={3} fill={v === 0 ? 'var(--seq-0)' : STEPS[idx]}
+                    data-row={i} data-col={j} x={x} y={y} width={cw - 2} height={ch - 2} rx={3} fill={v === 0 ? 'var(--seq-0)' : STEPS[idx]}
                     {...tip.hit(`${r} · ${c}`, [{ label: unit, value: f.number(v) }])}
                   />
                   <text x={x + (cw - 2) / 2} y={y + ch / 2 + 3} textAnchor="middle" className={`mx-t ${idx >= 3 ? 'hi' : 'lo'}`} style={{ pointerEvents: 'none' }}>{f.number(v)}</text>

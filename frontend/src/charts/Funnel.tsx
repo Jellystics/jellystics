@@ -20,7 +20,7 @@ export function Funnel({ stages }: { stages: { label: string; value: number; not
 
   return (
     <div className={styles.chart} ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={t('app.chart.funnel')}>
+      <svg width={width} height={height} {...tip.svg} aria-label={t('app.chart.funnel')}>
         {stages.map((s, i) => {
           const w = Math.max(0, ((width - lw - 90) * s.value) / max), yy = i * rowH + 6
           const color = RAMP[Math.min(i, RAMP.length - 1)]

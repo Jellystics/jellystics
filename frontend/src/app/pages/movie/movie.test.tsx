@@ -17,7 +17,7 @@ it('renders header, key figures, charts and viewers with period links', async ()
   expect(screen.getByText('app.movie.funnel')).toBeInTheDocument()
   expect(screen.getByText('app.movie.stops')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Céline' })).toHaveAttribute('href', '/users/u1?range=90d')
-  expect(await screen.findByRole('img', { name: 'app.movie.sittings.share' })).toBeInTheDocument()
+  expect(await screen.findByRole('group', { name: 'app.movie.sittings.share' })).toBeInTheDocument()
   expect(calls(spy, '/api/v2/movies/m1')[0].searchParams.get('from')).toMatch(/^\d{4}-\d{2}-\d{2}$/)
 })
 

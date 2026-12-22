@@ -31,7 +31,7 @@ export function CalendarHeatmap({ days }: { days: { date: string; seconds: numbe
 
   return (
     <div className={styles.chart} ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={t('app.chart.calendar')}>
+      <svg width={width} height={height} {...tip.svg} aria-label={t('app.chart.calendar')}>
         {monthLabels.map(({ w, monday }) => (
           <text key={w} x={m.l + w * cw} y={m.t - 5}>{monthFmt.format(monday)}</text>
         ))}
@@ -42,7 +42,7 @@ export function CalendarHeatmap({ days }: { days: { date: string; seconds: numbe
           const w = Math.floor(c.idx / 7), d = c.idx % 7
           return (
             <rect
-              key={c.date} x={m.l + w * cw} y={m.t + d * cw} width={Math.max(1, cw - gap)} height={Math.max(1, cw - gap)} rx={2}
+              key={c.date} data-row={d} data-col={w} x={m.l + w * cw} y={m.t + d * cw} width={Math.max(1, cw - gap)} height={Math.max(1, cw - gap)} rx={2}
               fill={SEQ[seqIndex(c.seconds, max, 6)]}
               {...tip.hit(`${full[d]} ${f.day(c.day)}`, [{ label: t('app.chart.playTime'), value: c.seconds ? f.duration(c.seconds) : '—' }])}
             />

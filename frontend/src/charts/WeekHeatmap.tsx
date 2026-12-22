@@ -19,13 +19,13 @@ export function WeekHeatmap({ matrix, unit }: { matrix: number[][]; unit: string
   return (
     <div>
       <div className={styles.chart} ref={ref}>
-        <svg width={width} height={height} role="img" aria-label={t('app.chart.weekHeatmap')}>
+        <svg width={width} height={height} {...tip.svg} aria-label={t('app.chart.weekHeatmap')}>
           {matrix.map((row, d) => (
             <g key={d}>
               <text x={m.l - 8} y={m.t + d * ch + ch / 2 + 3.5} textAnchor="end">{days[d]}</text>
               {row.map((v, h) => (
                 <rect
-                  key={h} x={m.l + h * cw} y={m.t + d * ch} width={cw - gap} height={ch - gap} rx={2}
+                  key={h} data-row={d} data-col={h} x={m.l + h * cw} y={m.t + d * ch} width={cw - gap} height={ch - gap} rx={2}
                   fill={SEQ[seqIndex(v, max, 7)]}
                   {...tip.hit(`${full[d]} · ${f.hour(h)}`, [{ label: unit, value: f.number(v) }])}
                 />

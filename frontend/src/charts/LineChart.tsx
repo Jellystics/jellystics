@@ -35,7 +35,7 @@ export function LineChart({ labels, series, compare, area = true, height = 220, 
 
   return (
     <div className={styles.chart} ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={name} onMouseLeave={() => setHover(null)}>
+      <svg width={width} height={height} {...tip.svg} aria-label={name} onMouseLeave={() => setHover(null)}>
         {ticks(ymax).map((v) => (
           <g key={v}>
             <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke={v === 0 ? 'var(--axis)' : 'var(--grid)'} />

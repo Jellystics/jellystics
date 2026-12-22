@@ -34,7 +34,7 @@ it('renders tiles, lists and the storage scatter with period-keeping links', asy
   expect(screen.getByRole('link', { name: 'Cartographes' })).toHaveAttribute('href', '/series/s2?range=90d')
   expect(screen.getByRole('link', { name: 'Marc' })).toHaveAttribute('href', '/users/u4?range=90d')
   expect(screen.getAllByRole('progressbar')).toHaveLength(2)
-  expect(screen.getByRole('img', { name: /app.chart.views/ })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: /app.chart.views/ })).toBeInTheDocument()
   // Both lists are real tables with (visually hidden) column headers.
   expect(screen.getByRole('columnheader', { name: 'app.discover.unwatched.kind' })).toBeInTheDocument()
   expect(screen.getByRole('columnheader', { name: 'app.discover.abandoned.progressCol' })).toBeInTheDocument()

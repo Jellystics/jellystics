@@ -38,7 +38,7 @@ function Mini({ item, max, height = 110 }: { item: Item; max: number; height?: n
   const ih = height - m.t - m.b, band = (width - m.l - m.r) / Math.max(1, item.values.length), bw = Math.max(2, Math.min(10, band - 2))
   return (
     <div className={styles.chart} ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={item.name}>
+      <svg width={width} height={height} {...tip.svg} aria-label={item.name}>
         {item.values.map((v, i) => {
           const h = (v / max) * ih
           return (

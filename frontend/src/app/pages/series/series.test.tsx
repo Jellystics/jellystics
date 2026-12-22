@@ -16,10 +16,10 @@ it('renders header, tiles, retention and the episodes of the first season', asyn
   expect(screen.getByText('2022 – 2025')).toBeInTheDocument()
   expect(screen.getByText('33 %')).toBeInTheDocument()
   expect(screen.getByText('14')).toBeInTheDocument()
-  expect(screen.getByRole('img', { name: 'app.chart.retention' })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: 'app.chart.retention' })).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Dérive' })).toHaveAttribute('href', '/series/s1/episodes/e2?range=30d')
   expect(screen.queryByRole('link', { name: 'Hivernage' })).toBeNull()
-  expect(screen.getByRole('img', { name: 'app.series.cadence.count' })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: 'app.series.cadence.count' })).toBeInTheDocument()
 })
 
 it('season picker is bound to ?season= and abandons are flagged', async () => {
@@ -38,7 +38,7 @@ it('clicking a retention point opens the episode page', async () => {
   api()
   open('/series/s1?range=7d')
   await screen.findByRole('heading', { name: 'Station Nord' })
-  const rects = screen.getByRole('img', { name: 'app.chart.retention' }).querySelectorAll('rect[aria-label]')
+  const rects = screen.getByRole('group', { name: 'app.chart.retention' }).querySelectorAll('rect[aria-label]')
   expect(rects).toHaveLength(5)
   fireEvent.click(rects[3])
   await waitFor(() => expect(loc.current).toBe('/series/s1/episodes/e4?range=7d'))

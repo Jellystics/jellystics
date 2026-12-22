@@ -20,7 +20,7 @@ it('renders the kicker, prev link, figures, charts and viewers', async () => {
   expect(screen.queryByRole('link', { name: 'app.episode.next' })).toBeNull()
   expect(screen.getByText('86 %')).toBeInTheDocument()
   expect(screen.getByText('4 min')).toBeInTheDocument()
-  expect(screen.getByRole('img', { name: 'app.chart.funnel' })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: 'app.chart.funnel' })).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Malik' })).toHaveAttribute('href', '/users/u4?range=7d')
   expect(calls(spy, '/api/v2/episodes/e5')).toHaveLength(1)
 })

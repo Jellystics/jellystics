@@ -26,7 +26,7 @@ export function StackedColumns({ labels, series, height = 220, yFormat: yFormatP
 
   return (
     <div className={styles.chart} ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={series.map((s) => s.name).join(', ')}>
+      <svg width={width} height={height} {...tip.svg} aria-label={series.map((s) => s.name).join(', ')}>
         {ticks(ymax).map((v) => (
           <g key={v}>
             <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke="var(--grid)" />

@@ -39,7 +39,7 @@ it('renders every insight with links that keep the period', async () => {
   expect(screen.getByText(/^64\s%$/)).toBeInTheDocument()
   expect(screen.getByText(/^81\s%$/)).toBeInTheDocument()
   expect(screen.getByText('app.insights.sessions.median')).toBeInTheDocument()
-  expect(screen.getByRole('img', { name: /app.chart.views/ })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: /app.chart.views/ })).toBeInTheDocument()
 })
 
 it('sends the URL period to every insight endpoint', async () => {

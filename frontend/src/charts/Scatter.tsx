@@ -83,7 +83,7 @@ export function Scatter({ points, xLabel, yLabel, xFormat, yFormat, note, height
 
   return (
     <div className={styles.chart} ref={ref}>
-      <svg ref={svgRef} width={width} height={height} role="img" aria-label={`${yLabel} / ${xLabel}`}>
+      <svg ref={svgRef} width={width} height={height} role="group" aria-label={`${yLabel} / ${xLabel}`}>
         {makeTicks(ymax, 4).map((v) => (
           <g key={v}>
             <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke={v === 0 ? 'var(--axis)' : 'var(--grid)'} />

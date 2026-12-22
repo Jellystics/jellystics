@@ -34,7 +34,7 @@ export function RetentionChart({ seasons, seasonNumbers, onEpisodeClick, height 
 
   return (
     <div className={styles.chart} ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={t('app.chart.retention')}>
+      <svg width={width} height={height} {...tip.svg} aria-label={t('app.chart.retention')}>
         {makeTicks(ymax, 3).map((v) => (
           <g key={v}>
             <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke="var(--grid)" />

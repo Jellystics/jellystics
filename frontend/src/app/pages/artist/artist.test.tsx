@@ -17,7 +17,7 @@ it('renders figures, top tracks with skip, albums and skip by hour', async () =>
   expect(skips[2]).toHaveAttribute('aria-valuenow', '36')
   expect(screen.getAllByRole('link', { name: 'Halo' })[0]).toHaveAttribute('href', '/albums/al1?range=ytd')
   expect(screen.getByRole('link', { name: /Rivière noire.*app.artist.albumMeta/ })).toHaveAttribute('href', '/albums/al2?range=ytd')
-  expect(screen.getByRole('img', { name: 'app.entity.skipRate' })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: 'app.entity.skipRate' })).toBeInTheDocument()
 })
 
 it('a top track opens the track panel', async () => {

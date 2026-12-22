@@ -34,7 +34,7 @@ export function StackedArea({ labels, series, yFormat, height = 220 }: {
 
   return (
     <div className={styles.chart} ref={ref}>
-      <svg width={width} height={height} role="img" aria-label={series.map((s) => s.name).join(', ') || t('app.chart.stackedArea')}>
+      <svg width={width} height={height} {...tip.svg} aria-label={series.map((s) => s.name).join(', ') || t('app.chart.stackedArea')}>
         {makeTicks(ymax, 4).map((v) => (
           <g key={v}>
             <line x1={m.l} x2={width - m.r} y1={y(v)} y2={y(v)} stroke="var(--grid)" />
