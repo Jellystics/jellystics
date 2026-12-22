@@ -79,10 +79,7 @@ func (r *libraryRepo) GetByID(ctx context.Context, id string) (*models.JFLibrary
 }
 
 func (r *libraryRepo) ArchiveNotIn(ctx context.Context, ids []string) error {
-	return r.db.WithContext(ctx).
-		Model(&models.JFLibrary{}).
-		Where(`"Id" NOT IN ?`, ids).
-		Update("archived", true).Error
+	return archiveNotIn(ctx, r.db, &models.JFLibrary{}, "jf_libraries", ids, "")
 }
 
 // ---- items ----
@@ -105,10 +102,7 @@ func (r *itemRepo) Upsert(ctx context.Context, items []models.JFLibraryItem) err
 }
 
 func (r *itemRepo) ArchiveNotIn(ctx context.Context, parentId string, ids []string) error {
-	return r.db.WithContext(ctx).
-		Model(&models.JFLibraryItem{}).
-		Where(`"ParentId" = ? AND "Id" NOT IN ?`, parentId, ids).
-		Update("archived", true).Error
+	return archiveNotIn(ctx, r.db, &models.JFLibraryItem{}, "jf_library_items", ids, `"ParentId" = ?`, parentId)
 }
 
 func (r *itemRepo) ListByParent(ctx context.Context, parentId string) ([]models.JFLibraryItem, error) {
@@ -142,10 +136,7 @@ func (r *seasonRepo) Upsert(ctx context.Context, seasons []models.JFLibrarySeaso
 }
 
 func (r *seasonRepo) ArchiveNotIn(ctx context.Context, seriesId string, ids []string) error {
-	return r.db.WithContext(ctx).
-		Model(&models.JFLibrarySeason{}).
-		Where(`"SeriesId" = ? AND "Id" NOT IN ?`, seriesId, ids).
-		Update("archived", true).Error
+	return archiveNotIn(ctx, r.db, &models.JFLibrarySeason{}, "jf_library_seasons", ids, `"SeriesId" = ?`, seriesId)
 }
 
 func (r *seasonRepo) ListBySeries(ctx context.Context, seriesId string) ([]models.JFLibrarySeason, error) {
@@ -175,10 +166,7 @@ func (r *episodeRepo) Upsert(ctx context.Context, eps []models.JFLibraryEpisode)
 }
 
 func (r *episodeRepo) ArchiveNotIn(ctx context.Context, seriesId string, ids []string) error {
-	return r.db.WithContext(ctx).
-		Model(&models.JFLibraryEpisode{}).
-		Where(`"SeriesId" = ? AND "Id" NOT IN ?`, seriesId, ids).
-		Update("archived", true).Error
+	return archiveNotIn(ctx, r.db, &models.JFLibraryEpisode{}, "jf_library_episodes", ids, `"SeriesId" = ?`, seriesId)
 }
 
 func (r *episodeRepo) ListBySeries(ctx context.Context, seriesId string) ([]models.JFLibraryEpisode, error) {
@@ -209,10 +197,7 @@ func (r *musicArtistRepo) Upsert(ctx context.Context, artists []models.JFMusicAr
 }
 
 func (r *musicArtistRepo) ArchiveNotIn(ctx context.Context, libraryId string, ids []string) error {
-	return r.db.WithContext(ctx).
-		Model(&models.JFMusicArtist{}).
-		Where(`"LibraryId" = ? AND "Id" NOT IN ?`, libraryId, ids).
-		Update("archived", true).Error
+	return archiveNotIn(ctx, r.db, &models.JFMusicArtist{}, "jf_music_artists", ids, `"LibraryId" = ?`, libraryId)
 }
 
 func (r *musicArtistRepo) ListByLibrary(ctx context.Context, libraryId string) ([]models.JFMusicArtist, error) {
@@ -240,10 +225,7 @@ func (r *musicTrackRepo) Upsert(ctx context.Context, tracks []models.JFMusicTrac
 }
 
 func (r *musicTrackRepo) ArchiveNotIn(ctx context.Context, libraryId string, ids []string) error {
-	return r.db.WithContext(ctx).
-		Model(&models.JFMusicTrack{}).
-		Where(`"LibraryId" = ? AND "Id" NOT IN ?`, libraryId, ids).
-		Update("archived", true).Error
+	return archiveNotIn(ctx, r.db, &models.JFMusicTrack{}, "jf_music_tracks", ids, `"LibraryId" = ?`, libraryId)
 }
 
 func (r *musicTrackRepo) ListByLibrary(ctx context.Context, libraryId string) ([]models.JFMusicTrack, error) {
