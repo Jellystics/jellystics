@@ -48,6 +48,14 @@ it('shows admin required on 403', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'app.login.signIn' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('app.login.adminRequired')
 })
+it('says the sign-in is throttled on 429 instead of blaming the password', async () => {
+  setup(1, 429)
+  await screen.findByText('MyJelly')
+  await userEvent.type(screen.getByLabelText('app.login.username'), 'bob')
+  await userEvent.type(screen.getByLabelText('app.login.password'), 'pw')
+  await userEvent.click(screen.getByRole('button', { name: 'app.login.signIn' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('app.login.tooManyAttempts')
+})
 it('runs the setup wizard when unconfigured', async () => {
   const { calls } = setup(0)
   await userEvent.type(await screen.findByLabelText('app.login.jellyfinUrl'), 'http://jf')

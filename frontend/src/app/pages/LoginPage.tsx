@@ -81,6 +81,7 @@ export default function LoginPage() {
       const status = err instanceof ApiError ? err.status : 0
       if (status === 403) setError(t('app.login.adminRequired'))
       else if (status === 503) setError(t('app.login.unreachable'))
+      else if (status === 429) setError(t('app.login.tooManyAttempts')) // throttled: the password was not even checked
       else setError(t('app.login.invalidCredentials'))
       setLoading(false)
     }

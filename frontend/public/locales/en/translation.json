@@ -457,6 +457,7 @@
       "username": "Username",
       "password": "Password",
       "invalidCredentials": "Invalid username or password",
+      "tooManyAttempts": "Too many failed attempts. Try again in a few minutes.",
       "adminRequired": "Administrator access required",
       "unreachable": "Jellyfin server unreachable",
       "language": "Language",

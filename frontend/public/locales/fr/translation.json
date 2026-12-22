@@ -457,6 +457,7 @@
       "username": "Nom d'utilisateur",
       "password": "Mot de passe",
       "invalidCredentials": "Nom d'utilisateur ou mot de passe invalide",
+      "tooManyAttempts": "Trop de tentatives échouées. Réessayez dans quelques minutes.",
       "adminRequired": "Accès administrateur requis",
       "unreachable": "Serveur Jellyfin injoignable",
       "language": "Langue",
