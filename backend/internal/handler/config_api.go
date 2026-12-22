@@ -833,7 +833,12 @@ type githubTag struct {
 	Name string `json:"name"`
 }
 
+// tagsURL lists the newest release tag (overridden in tests).
+var tagsURL = "https://api.github.com/repos/Jellystics/Jellystics/tags?per_page=1"
+
 // GET /api/CheckForUpdates
+// check_failed tells "could not check" apart from "up to date": both have
+// update_available false.
 func (h *ConfigApiHandler) CheckForUpdates(c *gin.Context) {
 	current := currentAppVersion
 	result := gin.H{
@@ -841,35 +846,33 @@ func (h *ConfigApiHandler) CheckForUpdates(c *gin.Context) {
 		"latest_version":   "N/A",
 		"message":          "",
 		"update_available": false,
+		"check_failed":     false,
+	}
+	failed := func(message string) {
+		result["check_failed"], result["message"] = true, message
+		c.JSON(http.StatusOK, result)
 	}
 
 	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequestWithContext(c.Request.Context(),
-		http.MethodGet,
-		"https://api.github.com/repos/Jellystics/Jellystics/tags?per_page=1",
-		nil,
-	)
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, tagsURL, nil)
 	if err != nil {
-		result["message"] = fmt.Sprintf("Failed to build request: %s", err.Error())
-		c.JSON(http.StatusOK, result)
+		failed(fmt.Sprintf("Failed to build request: %s", err.Error()))
 		return
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		result["message"] = fmt.Sprintf("Failed to fetch tags: %s", err.Error())
-		c.JSON(http.StatusOK, result)
+		failed(fmt.Sprintf("Failed to fetch tags: %s", err.Error()))
 		return
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 
 	var tags []githubTag
-	if err := json.Unmarshal(body, &tags); err != nil || len(tags) == 0 {
-		result["message"] = "Failed to fetch latest version"
-		c.JSON(http.StatusOK, result)
+	if err := json.Unmarshal(body, &tags); resp.StatusCode != http.StatusOK || err != nil || len(tags) == 0 {
+		failed(fmt.Sprintf("Failed to fetch latest version (GitHub answered %d)", resp.StatusCode))
 		return
 	}
 
