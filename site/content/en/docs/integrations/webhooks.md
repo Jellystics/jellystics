@@ -60,7 +60,7 @@ Click **Create**. The webhook appears in the list, **Enabled**.
 
 Click the paper plane button (**Send a test to …**) on the webhook. Jellystics posts a sample *Task Completed* message.
 You should see *Test notification sent*, and the message in Discord a second later. *Test failed* means Jellystics
-could not reach Discord at all.
+could not reach Discord, or Discord answered with an error: a webhook deleted in Discord answers `404 Unknown Webhook`.
 
 ### Watch it work
 
@@ -77,20 +77,43 @@ avatar to any public image.
 ## Manage webhooks
 
 - **Enabled** turns a webhook off without deleting it.
-- The pencil button edits it; the bin deletes it.
+- The pencil button edits it, and leaves it on or off; the bin deletes it.
 - Several webhooks can listen to the same event, for example failures in an alerts channel and everything in a logs
   channel.
+
+## Other targets than Discord
+
+The dashboard only creates Discord webhooks. For another target, such as Home Assistant or ntfy, create the webhook
+through the [API](/docs/reference/http-api) with `POST /webhooks/`:
+
+```json title="POST /webhooks/"
+{
+  "name": "ntfy",
+  "url": "http://192.168.1.30/jellystics",
+  "method": "POST",
+  "trigger_type": "discord",
+  "discord_events": ["task_failed"],
+  "headers": { "Title": "Jellystics" },
+  "payload": { "message": "A Jellystics task failed" },
+  "enabled": true
+}
+```
+
+`method` and `headers` are used as they are. `payload`, when set, is sent instead of the Discord message: it is a fixed
+JSON object, without the details of the event. Addresses on your own network are allowed; link-local and cloud metadata
+addresses are refused.
 
 ## When nothing arrives
 
 | Check | How |
 |---|---|
 | Jellystics reaches Discord | `docker exec jellystics wget -qO- https://discord.com/api/v10/gateway` should print a small JSON. |
-| The webhook still exists in Discord | *Test notification sent* only means Discord was reached: a webhook deleted in Discord accepts nothing. Open the URL in a browser: Discord answers `Unknown Webhook` if it is gone. |
+| The webhook still exists in Discord | Send a test: a webhook deleted in Discord shows *Test failed*. |
 | The event is selected and the webhook is **Enabled** | Look at the badges under the webhook name. |
 
 Each message is sent once, with a 10-second time-out and no retry: if Discord or your connection is down at that
-moment, the message is lost. The task result is still in **Settings → Logs**.
+moment, the message is lost. The container log then says `[webhook] … not delivered`, and the task result is still in
+**Settings → Logs**.
 
 ## Next steps
 

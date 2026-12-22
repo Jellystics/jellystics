@@ -62,7 +62,8 @@ Cliquez sur **Créer**. Le webhook apparaît dans la liste, **Activé**.
 
 Cliquez sur le bouton en forme d'avion en papier (**Envoyer un test à …**) du webhook. Jellystics publie un exemple de
 message *Task Completed*. Vous devez voir *Notification de test envoyée*, et le message dans Discord une seconde plus
-tard. *Échec du test* signifie que Jellystics n'a pas pu joindre Discord du tout.
+tard. *Échec du test* signifie que Jellystics n'a pas pu joindre Discord, ou que Discord a répondu par une erreur : un
+webhook supprimé dans Discord répond `404 Unknown Webhook`.
 
 ### Le voir fonctionner
 
@@ -80,21 +81,43 @@ vides (Discord affiche son avatar par défaut) ou faites pointer l'avatar vers n
 ## Gérer les webhooks
 
 - **Activé** désactive un webhook sans le supprimer.
-- Le bouton crayon le modifie ; la corbeille le supprime.
+- Le bouton crayon le modifie, sans l'activer ni le désactiver ; la corbeille le supprime.
 - Plusieurs webhooks peuvent écouter le même événement, par exemple les échecs dans un salon d'alertes et tout le reste
   dans un salon de journaux.
+
+## D'autres destinations que Discord
+
+Le tableau de bord ne crée que des webhooks Discord. Pour une autre destination, comme Home Assistant ou ntfy, créez le
+webhook par l'[API](/docs/reference/http-api) avec `POST /webhooks/` :
+
+```json title="POST /webhooks/"
+{
+  "name": "ntfy",
+  "url": "http://192.168.1.30/jellystics",
+  "method": "POST",
+  "trigger_type": "discord",
+  "discord_events": ["task_failed"],
+  "headers": { "Title": "Jellystics" },
+  "payload": { "message": "A Jellystics task failed" },
+  "enabled": true
+}
+```
+
+`method` et `headers` sont utilisés tels quels. `payload`, quand il est défini, est envoyé à la place du message
+Discord : c'est un objet JSON fixe, sans les détails de l'événement. Les adresses de votre réseau sont autorisées ; les
+adresses link-local et de métadonnées cloud sont refusées.
 
 ## Quand rien n'arrive
 
 | Vérification | Comment |
 |---|---|
 | Jellystics joint Discord | `docker exec jellystics wget -qO- https://discord.com/api/v10/gateway` doit afficher un petit JSON. |
-| Le webhook existe toujours dans Discord | *Notification de test envoyée* signifie seulement que Discord a été joint : un webhook supprimé dans Discord n'accepte plus rien. Ouvrez l'URL dans un navigateur : Discord répond `Unknown Webhook` s'il n'existe plus. |
+| Le webhook existe toujours dans Discord | Envoyez un test : un webhook supprimé dans Discord affiche *Échec du test*. |
 | L'événement est sélectionné et le webhook est **Activé** | Regardez les badges sous le nom du webhook. |
 
 Chaque message est envoyé une seule fois, avec un délai maximal de 10 secondes et sans nouvelle tentative : si Discord
-ou votre connexion est indisponible à ce moment-là, le message est perdu. Le résultat de la tâche reste visible dans
-**Réglages → Journaux**.
+ou votre connexion est indisponible à ce moment-là, le message est perdu. Le journal du conteneur indique alors
+`[webhook] … not delivered`, et le résultat de la tâche reste visible dans **Réglages → Journaux**.
 
 ## Et ensuite
 
