@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/Jellystics/Jellystics/internal/database/models"
 	"github.com/Jellystics/Jellystics/internal/textutil"
 	"gorm.io/gorm"
 )
@@ -28,4 +29,16 @@ func archiveNotIn(ctx context.Context, db *gorm.DB, model any, table string, ids
 		q = q.Where(scope, args...)
 	}
 	return q.Update("archived", true).Error
+}
+
+// seriesOfLibrary scopes seasons / episodes to the series of one library,
+// archived series included.
+const seriesOfLibrary = `"SeriesId" IN (SELECT s."Id" FROM jf_library_items s WHERE s."ParentId" = ? AND s."Type" = 'Series')`
+
+func (r *seasonRepo) ArchiveNotInLibrary(ctx context.Context, libraryId string, ids []string) error {
+	return archiveNotIn(ctx, r.db, &models.JFLibrarySeason{}, "jf_library_seasons", ids, seriesOfLibrary, libraryId)
+}
+
+func (r *episodeRepo) ArchiveNotInLibrary(ctx context.Context, libraryId string, ids []string) error {
+	return archiveNotIn(ctx, r.db, &models.JFLibraryEpisode{}, "jf_library_episodes", ids, seriesOfLibrary, libraryId)
 }

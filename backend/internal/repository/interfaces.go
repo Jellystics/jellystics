@@ -42,6 +42,9 @@ type ItemRepository interface {
 type SeasonRepository interface {
 	Upsert(ctx context.Context, seasons []models.JFLibrarySeason) error
 	ArchiveNotIn(ctx context.Context, seriesId string, ids []string) error
+	// ArchiveNotInLibrary archives the seasons of every series of the library
+	// (removed series included) that are not in ids, a complete listing.
+	ArchiveNotInLibrary(ctx context.Context, libraryId string, ids []string) error
 	ListBySeries(ctx context.Context, seriesId string) ([]models.JFLibrarySeason, error)
 }
 
@@ -49,6 +52,8 @@ type SeasonRepository interface {
 type EpisodeRepository interface {
 	Upsert(ctx context.Context, episodes []models.JFLibraryEpisode) error
 	ArchiveNotIn(ctx context.Context, seriesId string, ids []string) error
+	// ArchiveNotInLibrary is SeasonRepository.ArchiveNotInLibrary for episodes.
+	ArchiveNotInLibrary(ctx context.Context, libraryId string, ids []string) error
 	ListBySeries(ctx context.Context, seriesId string) ([]models.JFLibraryEpisode, error)
 	ListBySeason(ctx context.Context, seasonId string) ([]models.JFLibraryEpisode, error)
 }

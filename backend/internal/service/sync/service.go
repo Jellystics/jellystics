@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -260,9 +261,21 @@ func (s *Service) SyncLibraries(ctx context.Context) ([]models.JFLibrary, error)
 	return mapped, nil
 }
 
+// fetchAll lists every item of the given types in a library. complete is false
+// when the listing cannot be trusted: its items are stored, but nothing may be
+// archived from it.
+func (s *Service) fetchAll(ctx context.Context, libraryId string, types []string) (items []jellyfin.Item, complete bool, err error) {
+	items, err = s.client().GetAllItems(ctx, libraryId, types, jellyfin.StandardFields)
+	if errors.Is(err, jellyfin.ErrPartialList) {
+		s.log("WARNING: library %s: %s: nothing is archived.", libraryId, err.Error())
+		return items, false, nil
+	}
+	return items, err == nil, err
+}
+
 // SyncMovieLibrary syncs Movie items for a library.
 func (s *Service) SyncMovieLibrary(ctx context.Context, libraryId string) error {
-	items, err := s.client().GetAllItems(ctx, libraryId, []string{"Movie"}, jellyfin.StandardFields)
+	items, complete, err := s.fetchAll(ctx, libraryId, []string{"Movie"})
 	if err != nil {
 		return err
 	}
@@ -282,7 +295,7 @@ func (s *Service) SyncMovieLibrary(ctx context.Context, libraryId string) error 
 	if err := s.repos.Item.Upsert(ctx, mapped); err != nil {
 		return err
 	}
-	if len(ids) > 0 {
+	if complete {
 		if err := s.repos.Item.ArchiveNotIn(ctx, libraryId, ids); err != nil {
 			return err
 		}
@@ -296,7 +309,7 @@ func (s *Service) SyncMovieLibrary(ctx context.Context, libraryId string) error 
 // SyncTVLibrary syncs Series + Seasons + Episodes for a library.
 func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 	// Sync series
-	series, err := s.client().GetAllItems(ctx, libraryId, []string{"Series"}, jellyfin.StandardFields)
+	series, complete, err := s.fetchAll(ctx, libraryId, []string{"Series"})
 	if err != nil {
 		return err
 	}
@@ -310,18 +323,19 @@ func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 	if err := s.repos.Item.Upsert(ctx, seriesMapped); err != nil {
 		return err
 	}
-	if len(seriesIds) > 0 {
+	if complete {
 		if err := s.repos.Item.ArchiveNotIn(ctx, libraryId, seriesIds); err != nil {
 			return err
 		}
 	}
 
 	// Sync seasons
-	seasons, err := s.client().GetAllItems(ctx, libraryId, []string{"Season"}, jellyfin.StandardFields)
+	seasons, complete, err := s.fetchAll(ctx, libraryId, []string{"Season"})
 	if err != nil {
 		return err
 	}
 	seasonMapped := make([]models.JFLibrarySeason, 0, len(seasons))
+	seasonIds := make([]string, 0, len(seasons))
 	for _, item := range seasons {
 		backdrop := item.Backdrop()
 		seasonMapped = append(seasonMapped, models.JFLibrarySeason{
@@ -337,36 +351,30 @@ func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 			SeriesId:                item.SeriesId,
 			SeriesPrimaryImageTag:   item.SeriesPrimaryImageTag,
 		})
+		seasonIds = append(seasonIds, item.Id)
 	}
 	if err := s.repos.Season.Upsert(ctx, seasonMapped); err != nil {
 		return err
 	}
-	// The fetch above is all-or-nothing, so for every series of this library
-	// it returned seasons for, that list is complete: archive the rest.
-	seasonIds := make(map[string][]string)
-	for _, se := range seasonMapped {
-		if se.SeriesId != nil {
-			seasonIds[*se.SeriesId] = append(seasonIds[*se.SeriesId], se.Id)
-		}
-	}
-	for _, seriesId := range seriesIds {
-		if ids := seasonIds[seriesId]; len(ids) > 0 {
-			if err := s.repos.Season.ArchiveNotIn(ctx, seriesId, ids); err != nil {
-				return err
-			}
+	// Library-wide, so the seasons and episodes of a removed series go too.
+	if complete {
+		if err := s.repos.Season.ArchiveNotInLibrary(ctx, libraryId, seasonIds); err != nil {
+			return err
 		}
 	}
 
 	// Sync episodes
-	episodes, err := s.client().GetAllItems(ctx, libraryId, []string{"Episode"}, jellyfin.StandardFields)
+	episodes, complete, err := s.fetchAll(ctx, libraryId, []string{"Episode"})
 	if err != nil {
 		return err
 	}
 	epMapped := make([]models.JFLibraryEpisode, 0, len(episodes))
 	epInfos := make([]models.JFItemInfo, 0)
+	episodeIds := make([]string, 0, len(episodes))
 	for _, item := range episodes {
 		ep, info := mapEpisode(item)
 		epMapped = append(epMapped, ep)
+		episodeIds = append(episodeIds, ep.Id)
 		if info != nil {
 			epInfos = append(epInfos, *info)
 		}
@@ -374,17 +382,9 @@ func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 	if err := s.repos.Episode.Upsert(ctx, epMapped); err != nil {
 		return err
 	}
-	episodeIds := make(map[string][]string)
-	for _, ep := range epMapped {
-		if ep.SeriesId != nil {
-			episodeIds[*ep.SeriesId] = append(episodeIds[*ep.SeriesId], ep.Id)
-		}
-	}
-	for _, seriesId := range seriesIds {
-		if ids := episodeIds[seriesId]; len(ids) > 0 {
-			if err := s.repos.Episode.ArchiveNotIn(ctx, seriesId, ids); err != nil {
-				return err
-			}
+	if complete {
+		if err := s.repos.Episode.ArchiveNotInLibrary(ctx, libraryId, episodeIds); err != nil {
+			return err
 		}
 	}
 	return s.repos.ItemInfo.Upsert(ctx, epInfos)
@@ -393,36 +393,27 @@ func (s *Service) SyncTVLibrary(ctx context.Context, libraryId string) error {
 // SyncMusicLibrary syncs MusicArtist + MusicAlbum + Audio items.
 func (s *Service) SyncMusicLibrary(ctx context.Context, libraryId string) error {
 	// Artists
-	artists, err := s.client().GetAllItems(ctx, libraryId, []string{"MusicArtist"}, jellyfin.StandardFields)
+	artists, complete, err := s.fetchAll(ctx, libraryId, []string{"MusicArtist"})
 	if err != nil {
 		return err
 	}
 	artistMapped := make([]models.JFMusicArtist, 0, len(artists))
 	artistIds := make([]string, 0, len(artists))
 	for _, a := range artists {
-		genres := genresJSON(a.Genres)
-		primary := a.ImageTags["Primary"]
-		artistMapped = append(artistMapped, models.JFMusicArtist{
-			Id:               a.Id,
-			LibraryId:        &libraryId,
-			Name:             &a.Name,
-			Overview:         a.Overview,
-			ImageTagsPrimary: strPtr(primary),
-			Genres:           genres,
-		})
+		artistMapped = append(artistMapped, mapArtist(a, libraryId))
 		artistIds = append(artistIds, a.Id)
 	}
 	if err := s.repos.MusicArtist.Upsert(ctx, artistMapped); err != nil {
 		return err
 	}
-	if len(artistIds) > 0 {
+	if complete {
 		if err := s.repos.MusicArtist.ArchiveNotIn(ctx, libraryId, artistIds); err != nil {
 			return err
 		}
 	}
 
 	// Albums (MusicAlbum → jf_library_items)
-	albums, err := s.client().GetAllItems(ctx, libraryId, []string{"MusicAlbum"}, jellyfin.StandardFields)
+	albums, complete, err := s.fetchAll(ctx, libraryId, []string{"MusicAlbum"})
 	if err != nil {
 		return err
 	}
@@ -435,14 +426,14 @@ func (s *Service) SyncMusicLibrary(ctx context.Context, libraryId string) error 
 	if err := s.repos.Item.Upsert(ctx, albumMapped); err != nil {
 		return err
 	}
-	if len(albumIds) > 0 {
+	if complete {
 		if err := s.repos.Item.ArchiveNotIn(ctx, libraryId, albumIds); err != nil {
 			return err
 		}
 	}
 
 	// Tracks (Audio → jf_music_tracks + jf_item_info for file size)
-	tracks, err := s.client().GetAllItems(ctx, libraryId, []string{"Audio"}, jellyfin.StandardFields)
+	tracks, complete, err := s.fetchAll(ctx, libraryId, []string{"Audio"})
 	if err != nil {
 		return err
 	}
@@ -450,26 +441,7 @@ func (s *Service) SyncMusicLibrary(ctx context.Context, libraryId string) error 
 	trackInfos := make([]models.JFItemInfo, 0, len(tracks))
 	trackIds := make([]string, 0, len(tracks))
 	for _, t := range tracks {
-		genres := genresJSON(t.Genres)
-		primary := t.ImageTags["Primary"]
-		artistId := t.FirstAlbumArtistId()
-		track := models.JFMusicTrack{
-			Id:               t.Id,
-			LibraryId:        &libraryId,
-			AlbumId:          t.AlbumId,
-			ArtistId:         artistId,
-			Name:             &t.Name,
-			AlbumName:        t.Album,
-			AlbumArtist:      t.AlbumArtist,
-			IndexNumber:      t.IndexNumber,
-			DiscNumber:       t.ParentIndexNumber, // ParentIndexNumber = disc number for tracks
-			RunTimeTicks:     t.RunTimeTicks,
-			DateCreated:      t.DateCreated,
-			ProductionYear:   t.ProductionYear,
-			ImageTagsPrimary: strPtr(primary),
-			Genres:           genres,
-		}
-		trackMapped = append(trackMapped, track)
+		trackMapped = append(trackMapped, mapTrack(t, libraryId))
 		trackIds = append(trackIds, t.Id)
 		if len(t.MediaSources) > 0 {
 			trackInfos = append(trackInfos, mapItemInfo(t, t.MediaSources[0], "Audio"))
@@ -478,7 +450,7 @@ func (s *Service) SyncMusicLibrary(ctx context.Context, libraryId string) error 
 	if err := s.repos.MusicTrack.Upsert(ctx, trackMapped); err != nil {
 		return err
 	}
-	if len(trackIds) > 0 {
+	if complete {
 		if err := s.repos.MusicTrack.ArchiveNotIn(ctx, libraryId, trackIds); err != nil {
 			return err
 		}
@@ -491,7 +463,7 @@ func (s *Service) SyncMusicLibrary(ctx context.Context, libraryId string) error 
 
 // SyncGenericLibrary syncs a library with no special handling.
 func (s *Service) SyncGenericLibrary(ctx context.Context, libraryId string) error {
-	items, err := s.client().GetAllItems(ctx, libraryId, nil, jellyfin.StandardFields)
+	items, complete, err := s.fetchAll(ctx, libraryId, nil)
 	if err != nil {
 		return err
 	}
@@ -508,7 +480,7 @@ func (s *Service) SyncGenericLibrary(ctx context.Context, libraryId string) erro
 	if err := s.repos.Item.Upsert(ctx, mapped); err != nil {
 		return err
 	}
-	if len(ids) > 0 {
+	if complete {
 		if err := s.repos.Item.ArchiveNotIn(ctx, libraryId, ids); err != nil {
 			return err
 		}
@@ -912,6 +884,38 @@ func mapEpisode(item jellyfin.Item) (models.JFLibraryEpisode, *models.JFItemInfo
 		info = &i
 	}
 	return ep, info
+}
+
+// mapArtist converts a jellyfin.Item of type MusicArtist.
+func mapArtist(a jellyfin.Item, libraryId string) models.JFMusicArtist {
+	return models.JFMusicArtist{
+		Id:               a.Id,
+		LibraryId:        &libraryId,
+		Name:             &a.Name,
+		Overview:         a.Overview,
+		ImageTagsPrimary: strPtr(a.ImageTags["Primary"]),
+		Genres:           genresJSON(a.Genres),
+	}
+}
+
+// mapTrack converts a jellyfin.Item of type Audio.
+func mapTrack(t jellyfin.Item, libraryId string) models.JFMusicTrack {
+	return models.JFMusicTrack{
+		Id:               t.Id,
+		LibraryId:        &libraryId,
+		AlbumId:          t.AlbumId,
+		ArtistId:         t.FirstAlbumArtistId(),
+		Name:             &t.Name,
+		AlbumName:        t.Album,
+		AlbumArtist:      t.AlbumArtist,
+		IndexNumber:      t.IndexNumber,
+		DiscNumber:       t.ParentIndexNumber, // ParentIndexNumber = disc number for tracks
+		RunTimeTicks:     t.RunTimeTicks,
+		DateCreated:      t.DateCreated,
+		ProductionYear:   t.ProductionYear,
+		ImageTagsPrimary: strPtr(t.ImageTags["Primary"]),
+		Genres:           genresJSON(t.Genres),
+	}
 }
 
 // mapSeason converts a jellyfin.Item of type Season into a JFLibrarySeason.
