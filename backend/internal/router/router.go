@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/config"
@@ -76,6 +77,9 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	logsH      := handler.NewLogsHandler(repos)
 	adminH     := handler.NewAdminApiHandler(repos, db)
 
+	// Every route that writes app_config goes through this one lock.
+	configWrite := serialised()
+
 	// ── Socket.IO (public) ────────────────────────────────────────────────────
 	// Must be registered before NoRoute SPA fallback.
 	// Only clients presenting a valid session token receive events.
@@ -107,7 +111,7 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	auth := r.Group("/auth")
 	{
 		auth.GET("/isConfigured", frontAuthH.IsConfigured)
-		auth.POST("/configSetup", middleware.SetupOrAdmin(svcs.Auth), frontAuthH.ConfigSetup)
+		auth.POST("/configSetup", middleware.SetupOrAdmin(svcs.Auth), configWrite, frontAuthH.ConfigSetup)
 		auth.POST("/check-server", frontAuthH.CheckServer)
 		auth.POST("/jellyfin-login", frontAuthH.JellyfinLogin)
 	}
@@ -183,24 +187,24 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	{
 		// Config
 		api.GET("/getconfig", configH.GetConfig)
-		api.POST("/setconfig", configH.SetConfig)
+		api.POST("/setconfig", configWrite, configH.SetConfig)
 		api.GET("/keys", configH.GetKeys)
-		api.POST("/keys", configH.CreateKey)
-		api.DELETE("/keys", configH.DeleteKey)
+		api.POST("/keys", configWrite, configH.CreateKey)
+		api.DELETE("/keys", configWrite, configH.DeleteKey)
 		// Config settings
-		api.POST("/setExternalUrl", configH.SetExternalUrl)
-		api.POST("/setPreferredAdmin", configH.SetPreferredAdmin)
-		api.POST("/setRequireLogin", configH.SetRequireLogin)
-		api.POST("/updateCredentials", configH.UpdateCredentials)
+		api.POST("/setExternalUrl", configWrite, configH.SetExternalUrl)
+		api.POST("/setPreferredAdmin", configWrite, configH.SetPreferredAdmin)
+		api.POST("/setRequireLogin", configWrite, configH.SetRequireLogin)
+		api.POST("/updateCredentials", configWrite, configH.UpdateCredentials)
 		api.GET("/TrackedLibraries", configH.TrackedLibraries)
-		api.POST("/setExcludedLibraries", configH.SetExcludedLibraries)
+		api.POST("/setExcludedLibraries", configWrite, configH.SetExcludedLibraries)
 		api.GET("/UntrackedUsers", configH.UntrackedUsers)
-		api.POST("/setUntrackedUsers", configH.SetUntrackedUsers)
+		api.POST("/setUntrackedUsers", configWrite, configH.SetUntrackedUsers)
 		api.GET("/getTaskSettings", configH.GetTaskSettings)
-		api.POST("/setTaskSettings", configH.SetTaskSettings)
+		api.POST("/setTaskSettings", configWrite, configH.SetTaskSettings)
 		api.GET("/isFirstRun", configH.IsFirstRun)
 		api.GET("/getActivityMonitorSettings", configH.GetActivityMonitorSettings)
-		api.POST("/setActivityMonitorSettings", configH.SetActivityMonitorSettings)
+		api.POST("/setActivityMonitorSettings", configWrite, configH.SetActivityMonitorSettings)
 		api.GET("/CheckForUpdates", configH.CheckForUpdates)
 		// Jellystics plugin sync
 		if svcs.PluginSync != nil {
@@ -221,7 +225,7 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 		api.POST("/deletePlaybackActivity", adminH.DeletePlaybackActivity)
 		// Backup table config
 		api.GET("/getBackupTables", adminH.GetBackupTables)
-		api.POST("/setExcludedBackupTable", adminH.SetExcludedBackupTable)
+		api.POST("/setExcludedBackupTable", configWrite, adminH.SetExcludedBackupTable)
 	}
 
 	handler.NewV2Handler(db).Register(authed)
@@ -234,6 +238,18 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	}
 
 	return r
+}
+
+// serialised runs the handlers it wraps one at a time. Each of them reads the
+// app_config row, changes it and saves it whole: concurrent writes would undo
+// each other (a deleted API key coming back, for one).
+func serialised() gin.HandlerFunc {
+	var mu sync.Mutex
+	return func(c *gin.Context) {
+		mu.Lock()
+		defer mu.Unlock()
+		c.Next()
+	}
 }
 
 // rejectWhenBusy answers 409 to a manual task trigger while another task runs

@@ -27,7 +27,7 @@ func (h *ConfigApiHandler) writeLog(ctx context.Context, name, result, message s
 	if result == "failed" {
 		color = "red"
 	}
-	logMsg := fmt.Sprintf(`[{"color":%q,"Message":%q}]`, color, message)
+	logMsg, _ := json.Marshal([]map[string]string{{"color": color, "Message": message}})
 	_ = h.repos.Log.Insert(ctx, &models.JFLogging{
 		Id:            id,
 		Name:          ptrStr(name),
@@ -35,7 +35,7 @@ func (h *ConfigApiHandler) writeLog(ctx context.Context, name, result, message s
 		ExecutionType: ptrStr("Manual"),
 		Duration:      &dur,
 		TimeRun:       &now,
-		Log:           ptrStr(logMsg),
+		Log:           ptrStr(string(logMsg)),
 		Result:        ptrStr(result),
 	})
 }
