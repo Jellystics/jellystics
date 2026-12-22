@@ -543,6 +543,7 @@
         "running": "En cours",
         "run": "Exécuter",
         "started": "Tâche démarrée",
+        "busy": "Une autre tâche est déjà en cours. Réessayez quand elle sera terminée.",
         "cron": "Expression cron",
         "cronHint": "minute heure jour mois jour_semaine, ex. « 0 * * * * » pour chaque heure",
         "cronInvalid": "5 champs attendus, ex. 0 * * * *",

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Clapperboard, Disc3, MicVocal, MoonStar, Music, RefreshCw, Tv, User, type LucideIcon } from 'lucide-react'
 import { AppLink, Dialog, SearchInput, toast, withPeriod } from '@/ui'
-import { apiFetch } from '@/lib/api'
+import { ApiError, apiFetch } from '@/lib/api'
 import { useThemeMode } from '@/lib/themeMode'
 import { PERIOD_PARAMS } from '@/lib/period'
 import { entityPath } from '@/lib/routes'
@@ -55,7 +55,11 @@ function PaletteBody({ open, onOpenChange }: { open: boolean; onOpenChange: (o: 
       ...NAV_ENTRIES.map((e): Entry => ({ id: `nav-${e.key}`, label: t(`app.nav.${e.key}`), icon: e.icon, run: () => navigate(`${e.to}${qs}`) })),
       {
         id: 'sync', label: t('app.command.sync'), icon: RefreshCw,
-        run: () => { apiFetch(`/api/runTask/${encodeURIComponent('Full Jellyfin Sync')}`, { method: 'POST' }).then(() => toast.info(t('app.command.syncStarted'))).catch(() => toast.error(t('app.command.syncFailed'))) },
+        run: () => {
+          apiFetch(`/api/runTask/${encodeURIComponent('Full Jellyfin Sync')}`, { method: 'POST' })
+            .then(() => toast.info(t('app.command.syncStarted')))
+            .catch((e) => toast.error(t(e instanceof ApiError && e.status === 409 ? 'app.settings.tasks.busy' : 'app.command.syncFailed')))
+        },
       },
       { id: 'theme', label: t('app.command.toggleTheme'), icon: MoonStar, run: toggle },
     ]

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AppShell } from './AppShell'
-import { AppLink } from '@/ui'
+import { AppLink, Toaster } from '@/ui'
 
 function renderAt(path: string) {
   const qc = new QueryClient(); qc.setQueryData(['server-config'], { configured: true, timezone: 'Europe/Paris' })
@@ -32,6 +32,19 @@ it('opens the command palette with Ctrl+K', async () => {
   renderAt('/')
   await userEvent.keyboard('{Control>}k{/Control}')
   expect(screen.getByRole('dialog', { name: 'app.command.title' })).toBeInTheDocument()
+})
+it.each([
+  [200, 'app.command.syncStarted'],
+  [409, 'app.settings.tasks.busy'],
+  [500, 'app.command.syncFailed'],
+])('the palette sync command reports a %i answer', async (status, message) => {
+  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}', { status }))
+  render(<Toaster />)
+  renderAt('/')
+  await userEvent.keyboard('{Control>}k{/Control}')
+  await userEvent.click(screen.getByRole('button', { name: 'app.command.sync' }))
+  expect(await screen.findByText(message)).toBeInTheDocument()
+  spy.mockRestore()
 })
 it('renders breadcrumbs from route handles', () => {
   renderAt('/users')

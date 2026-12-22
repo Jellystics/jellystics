@@ -543,6 +543,7 @@
         "running": "Running",
         "run": "Run",
         "started": "Task started",
+        "busy": "Another task is already running. Try again when it is finished.",
         "cron": "Cron expression",
         "cronHint": "minute hour day month weekday, e.g. \"0 * * * *\" for every hour",
         "cronInvalid": "Expected 5 fields, e.g. 0 * * * *",
