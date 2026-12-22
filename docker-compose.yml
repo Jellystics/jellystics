@@ -1,6 +1,6 @@
 services:
   jellystics-db:
-    image: postgres:18.1
+    image: postgres:18.7
     shm_size: '1gb'
     container_name: jellystics-db
     restart: unless-stopped
@@ -11,10 +11,14 @@ services:
         max-size: "10m"
     environment:
       POSTGRES_USER: postgres
+      # Change this password on a new install. PostgreSQL only reads it when it
+      # creates the database: on an existing volume, change it with ALTER USER.
       POSTGRES_PASSWORD: mypassword
       POSTGRES_DB: jellystics
+    # Reachable from this host only, for local development. Jellystics itself
+    # uses the compose network and does not need it.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
@@ -39,7 +43,7 @@ services:
       POSTGRES_PASSWORD: mypassword
       POSTGRES_IP: jellystics-db
       POSTGRES_PORT: 5432
-      JWT_SECRET: "my-secret-jwt-key"
+      JWT_SECRET: "my-secret-jwt-key" # change it: openssl rand -hex 32
       TZ: mytimezone # timezone (ex: Europe/Paris)
       # METRICS_API_KEY: "your-api-key" # pre-seeds a key for /metrics (useful with DISABLE_DASHBOARD=true)
     volumes:
