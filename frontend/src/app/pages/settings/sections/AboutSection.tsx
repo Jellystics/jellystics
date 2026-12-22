@@ -7,15 +7,15 @@ import styles from '../SettingsPage.module.css'
 
 const REPO_URL = 'https://github.com/Jellystics/Jellystics'
 
-interface VersionInfo { current_version?: string; latest_version?: string; message?: string; update_available?: boolean }
+interface VersionInfo { current_version?: string; latest_version?: string; message?: string; update_available?: boolean; check_failed?: boolean }
 
 export function AboutSection() {
   const { t } = useTranslation()
   const q = useQuery({ queryKey: ['settings', 'about'], queryFn: () => apiFetch<VersionInfo>('/api/CheckForUpdates'), retry: false })
   const info = q.data && !Array.isArray(q.data) ? q.data : undefined
   const current = info?.current_version ? `v${info.current_version}` : '—'
-  // The server answers 200 with "N/A" when it could not reach GitHub: that is not "up to date".
-  const checkFailed = info?.latest_version === 'N/A'
+  // The server answers 200 when it could not check GitHub (check_failed, latest "N/A"): that is not "up to date".
+  const checkFailed = !!info && (!!info.check_failed || info.latest_version === 'N/A')
   const upToDate = !!info && !checkFailed && !info.update_available && info.current_version !== '0.0.0'
 
   return (
