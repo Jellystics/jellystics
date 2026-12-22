@@ -28,6 +28,11 @@ var backupTables = []backupTableDef{
 	{Value: "jf_playback_activity", Name: "Activity"},
 	{Value: "jf_playback_reporting_plugin_data", Name: "Playback Reporting Plugin Data"},
 	{Value: "jf_item_info", Name: "Item Info"},
+	{Value: "jf_music_artists", Name: "Music Artists"},
+	{Value: "jf_music_tracks", Name: "Music Tracks"},
+	{Value: "jf_library_events", Name: "Library Events"},
+	{Value: "jf_user_data_events", Name: "Played and Favorite Marks"},
+	{Value: "jf_user_logins", Name: "User Logins"},
 }
 
 // AdminApiHandler handles admin-level purge, activity deletion and backup-table endpoints.

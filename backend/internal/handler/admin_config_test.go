@@ -430,8 +430,8 @@ func TestAdminGetBackupTables_Toggle(t *testing.T) {
 		Excluded bool   `json:"Excluded"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &tables)
-	if len(tables) != 8 {
-		t.Fatalf("tables = %d, want 8", len(tables))
+	if len(tables) != 13 {
+		t.Fatalf("tables = %d, want 13", len(tables))
 	}
 
 	// Invalid table name.
