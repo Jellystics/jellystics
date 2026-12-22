@@ -6,6 +6,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/assets"
@@ -28,7 +32,6 @@ import (
 	webhooksvc "github.com/Jellystics/Jellystics/internal/service/webhook"
 	"github.com/Jellystics/Jellystics/internal/statsql"
 	"github.com/Jellystics/Jellystics/internal/ws"
-	"github.com/gin-gonic/gin"
 )
 
 func main() {
@@ -172,14 +175,24 @@ func main() {
 		}
 	}()
 
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
 	// Every PollInterval: broadcast live sessions, update watchdog, promote finished
 	// sessions to jf_playback_activity (ActivityMonitor equivalent).
+	tracker := make(chan struct{})
 	go func() {
+		defer close(tracker)
 		ticker := time.NewTicker(syncsvc.PollInterval)
 		defer ticker.Stop()
-		ctx := context.Background()
-		for range ticker.C {
-			syncSvc.SessionTick(ctx)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				// Not ctx: a tick in progress is finished, not cut.
+				syncSvc.SessionTick(context.Background())
+			}
 		}
 	}()
 
@@ -198,8 +211,17 @@ func main() {
 	}
 
 	addr := fmt.Sprintf(":%s", cfg.Port)
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("server: %v", err)
+	}
 	log.Printf("Jellystics listening on %s", addr)
-	if err := r.Run(addr); err != nil {
+	err = serve(ctx, newServer(addr, r.Handler()), listener, shutdownGrace,
+		func(stop context.Context) { waitFor(stop, sched.Stop().Done()) },
+		taskSvc.Shutdown,
+		func(stop context.Context) { waitFor(stop, tracker) },
+	)
+	if err != nil {
 		log.Fatalf("server: %v", err)
 	}
 }

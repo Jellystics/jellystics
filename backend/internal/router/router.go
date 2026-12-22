@@ -27,6 +27,14 @@ import (
 	"gorm.io/gorm"
 )
 
+// Request body limits; the upload routes are exempt.
+const (
+	maxBodyBytes    = 2 << 20
+	bodyReadTimeout = 30 * time.Second
+)
+
+var uploadRoutes = []string{"/backup/upload", "/sync/importPlaybackBackup"}
+
 func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *gorm.DB, cfg *config.Config, sched *scheduler.Scheduler) *gin.Engine {
 	r := gin.Default()
 
@@ -39,6 +47,8 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 	// the embedded frontend), then reject NUL / invalid UTF-8 before handlers.
 	r.Use(middleware.SecurityHeaders())
 	r.Use(middleware.RejectBadEncoding())
+
+	r.Use(middleware.LimitBody(maxBodyBytes, bodyReadTimeout, uploadRoutes...))
 
 	// CORS
 	r.Use(func(c *gin.Context) {
@@ -147,7 +157,7 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 		sync.POST("/libraries", rejectWhenBusy(svcs.Task), syncH.SyncLibraries)
 		sync.POST("/users", syncH.SyncUsers)
 		sync.GET("/status", syncH.Status)
-		sync.POST("/importPlaybackBackup", tasksH.ImportBackup)
+		sync.POST("/importPlaybackBackup", middleware.AllowSlowUpload(), tasksH.ImportBackup)
 		sync.POST("/fetchItem", syncH.FetchItem)
 	}
 
@@ -159,7 +169,7 @@ func New(svcs *service.Container, repos *repository.Container, hub *ws.Hub, db *
 		backup.GET("/beginBackup", backupH.Create)
 		backup.DELETE("/files/:name", backupH.Delete)
 		backup.GET("/restore/:filename", backupH.Restore)
-		backup.POST("/upload", backupH.Upload)
+		backup.POST("/upload", middleware.AllowSlowUpload(), backupH.Upload)
 	}
 
 	// Logs
