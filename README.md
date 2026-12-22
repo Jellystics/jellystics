@@ -21,7 +21,8 @@ A modern and lightweight statistics tracker for your [Jellyfin](https://jellyfin
 - **Library and media pages** — libraries, movies, series, episodes, artists and albums (with a track side panel)
 - **Real-time sessions** — live view of active playback sessions
 - **Insights and discovery** — time patterns, heatmaps, binge detection (3+ episodes in a day), unwatched content
-- **Webhooks** — Discord and HTTP notifications for playback events
+- **Webhooks** — Discord notifications for tasks, backups and API keys
+- **Push notifications** — on your phone when a playback starts or stops
 - **Backup & restore** — one-click database backups with restore support
 - **Prometheus metrics** — full `/metrics` endpoint for Grafana integration
 - **Import** — import history from the Jellyfin Playback Reporting plugin
@@ -36,7 +37,7 @@ A modern and lightweight statistics tracker for your [Jellyfin](https://jellyfin
 ```yaml
 services:
   jellystics-db:
-    image: postgres:18.1
+    image: postgres:18.7
     shm_size: '1gb'
     container_name: jellystics-db
     restart: unless-stopped
@@ -103,6 +104,9 @@ docker compose up -d
 | `METRICS_API_KEY` | No | — | Pre-seeds an API key at startup. Required when `DISABLE_DASHBOARD=true` to authenticate `/metrics`. |
 | `JF_HOST` | No | — | Jellyfin server URL (e.g. `http://jellyfin:8096`). Applied at startup only when no Jellyfin server is configured yet; a server set from the setup wizard or the settings is never overwritten. Clearing the server URL in the settings lets `JF_HOST` seed it again at the next restart. |
 | `JF_API_KEY` | No | — | Jellyfin API key, used with `JF_HOST` under the same rule (only filled when no key is stored). |
+| `JELLYSTICS_PUBLIC_URL` | No | auto-detected | Address of Jellystics as seen from the Jellyfin server, sent to the Jellystics plugin for its "My statistics" page. Set it when the guess (`http://<local IP used to reach Jellyfin>:<PORT>`) is wrong, for example in Docker or behind a reverse proxy. |
+| `JS_GEOLITE_ACCOUNT_ID` | No | — | MaxMind GeoLite account id. With the license key, remote IPs are located (country and city). |
+| `JS_GEOLITE_LICENSE_KEY` | No | — | MaxMind GeoLite license key. |
 | `JELLYSTICS_TRUSTED_PROXIES` | No | — | Comma-separated IPs or CIDRs of your reverse proxies (e.g. `172.18.0.0/16`). Jellystics reads the client IP from `X-Forwarded-For` only when the request comes from one of them. Used by the login throttle. An invalid value trusts nobody and is logged. |
 
 ### Docker Secrets
@@ -126,6 +130,13 @@ docker compose up -d
 
 Migrations run automatically on startup — no manual steps required.
 
+Coming from 1.8.0 or earlier, check these first:
+
+- **The container no longer runs as root.** It runs as uid `10001` and takes ownership of `/app/data` (volume or bind mount) at the first start. Files Jellystics reads, such as database TLS certificates, must be readable by that uid. Setups using `user:` / `--user` are unchanged.
+- **Empty `POSTGRES_PASSWORD`:** Jellystics used to ignore `POSTGRES_DB` and use the database named after `POSTGRES_USER` (usually `postgres`). Set `POSTGRES_DB=postgres` to keep your data.
+- **PostgreSQL 18.7** replaces 18.1 in the compose file (a minor release: change the tag, the data is kept).
+- The repository's `docker-compose.yml` publishes PostgreSQL on `127.0.0.1` only.
+
 ---
 
 ## Grafana
@@ -146,7 +157,7 @@ scrape_configs:
     scrape_interval: 60s
 ```
 
-**3. Import the dashboard** from [Jellystics-Grafana](https://github.com/Jellystics/Jellystics-Grafana) — 31 panels covering plays, users, libraries, clients, time patterns, completion rate, and trends over time.
+**3. Import the dashboard** from [Jellystics-Grafana](https://github.com/Jellystics/Jellystics-Grafana) — 51 panels covering views and watch time over time, users, libraries, playback quality and transcoding, time patterns, library inventory and exporter health. It needs Grafana 11.5 or newer.
 
 ---
 
@@ -173,11 +184,21 @@ Behind a reverse proxy, also set `JELLYSTICS_TRUSTED_PROXIES` to the proxy addre
 
 ## Webhooks
 
-Webhook URLs must be `http://` or `https://`. Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, `100.100.100.200`, `metadata.google.internal`) are refused, when the webhook is saved and again when it is sent, redirects included. Addresses on your own network (`192.168.x.x`, `localhost`, ...) stay allowed, so a webhook can reach Home Assistant or ntfy. `Test` reports the real answer of the target: a `4xx` or `5xx` from it is shown as an error.
+Webhooks fire when a task starts, completes or fails, when a backup is done, and when an API key is created or deleted (playback events are sent as push notifications, not webhooks). The dashboard creates Discord webhooks only. For another target, such as Home Assistant or ntfy, create the webhook through the API (`POST /webhooks/`) with its own `method`, `headers` and `payload`; the payload is a fixed JSON object, sent instead of the Discord message.
+
+Webhook URLs must be `http://` or `https://`. Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`, `100.100.100.200`, `metadata.google.internal`) are refused, when the webhook is saved and again when it is sent, redirects included. Addresses on your own network (`192.168.x.x`, `localhost`, ...) stay allowed. `Test` reports the real answer of the target: a `4xx` or `5xx` from it is shown as an error.
 
 ## Backup & restore
 
-A restore is all or nothing: the file is validated first, then written in one transaction, so an invalid file leaves the database untouched. Backups include archived items and `jf_item_info`, and are written with `"version": 2`; older backups and Jellystat exports can still be restored. NUL bytes in text are removed on restore, like on every other write.
+A restore is all or nothing: the file is validated first, then written in one transaction, so an invalid file leaves the database untouched. Backups include archived items, the music catalog, `jf_item_info` and the plugin events, and are written with `"version": 2`; older backups and Jellystat exports can still be restored. NUL bytes in text are removed on restore, like on every other write.
+
+Uploaded backups are listed with the others and can be restored, downloaded or deleted. Tables excluded through `/api/setExcludedBackupTable` are left out of new backups.
+
+## Tracking, tasks and logs
+
+Untracked users and libraries (Settings → Configuration) are honoured by every source of plays: the tracker, the Jellystics plugin, the Playback Reporting sync and TSV imports. History already recorded is not touched, and a restore is not filtered.
+
+Task log entries older than the log retention (Settings → Backup, 30 days by default) are deleted once a day. Only one task runs at a time: a manual run is refused while another is in progress, scheduled runs wait their turn.
 
 ---
 
