@@ -89,8 +89,17 @@ func (h *FrontendAuthHandler) CheckServer(c *gin.Context) {
 	}
 	_ = c.ShouldBindJSON(&body)
 
+	ctx := c.Request.Context()
+	cfg, err := h.repos.Config.Get(ctx)
+	if err != nil {
+		// Fail closed: without the config we cannot tell whether setup is done,
+		// and falling back to the caller's URL would be an open SSRF. A client
+		// can provoke this error just by closing its side of the connection.
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database unavailable"})
+		return
+	}
 	target := body.URL
-	if cfg, err := h.repos.Config.Get(c.Request.Context()); err == nil && cfg.JFHost != nil && *cfg.JFHost != "" {
+	if cfg.JFHost != nil && *cfg.JFHost != "" {
 		target = *cfg.JFHost
 	}
 	if target == "" {
@@ -99,7 +108,12 @@ func (h *FrontendAuthHandler) CheckServer(c *gin.Context) {
 	}
 
 	reqURL := strings.TrimRight(target, "/") + "/System/Info/Public"
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get(reqURL)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Cannot reach Jellyfin server"})
+		return
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Cannot reach Jellyfin server"})
 		return
