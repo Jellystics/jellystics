@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"net/http"
 	"time"
 
 	"github.com/Jellystics/Jellystics/internal/assets"
@@ -202,20 +201,5 @@ func main() {
 	log.Printf("Jellystics listening on %s", addr)
 	if err := r.Run(addr); err != nil {
 		log.Fatalf("server: %v", err)
-	}
-}
-
-// spaHandler serves static files and falls back to index.html for client-side routing.
-func spaHandler(staticFS fs.FS) gin.HandlerFunc {
-	fileServer := http.FileServer(http.FS(staticFS))
-	return func(c *gin.Context) {
-		path := c.Request.URL.Path
-		if len(path) > 0 && path[0] == '/' {
-			path = path[1:]
-		}
-		if _, err := staticFS.Open(path); err != nil {
-			c.Request.URL.Path = "/"
-		}
-		fileServer.ServeHTTP(c.Writer, c.Request)
 	}
 }
