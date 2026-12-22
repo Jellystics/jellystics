@@ -537,19 +537,40 @@ func (c *MetricsCollector) collect(ctx context.Context, ch chan<- prometheus.Met
 	}
 
 	// ── Top 50 items (movie / series / album level, views) ────────────────────
+	// One series per title id: titles sharing a name get an id suffix (a
+	// duplicate label set would fail the whole scrape).
 	type itemRow struct {
-		Name  string
-		Type  string
-		Plays int
+		Id       string
+		Name     string
+		Type     string
+		Plays    int
+		Homonyms int
 	}
 	var itemRows []itemRow
 	q, args = c.acts().whereS(`a."IsView"`, `is_view`).sql(`
-		SELECT COALESCE(group_name, 'Unknown') AS name, display_type AS type, COUNT(*)::int AS plays
-		FROM acts
-		GROUP BY 1, 2 ORDER BY plays DESC LIMIT 50`)
+		SELECT id, name, type, plays, COUNT(*) OVER (PARTITION BY name, type)::int AS homonyms
+		FROM (
+		  SELECT COALESCE(group_id, '') AS id, COALESCE(MAX(group_name), 'Unknown') AS name,
+		         display_type AS type, COUNT(*)::int AS plays
+		  FROM acts
+		  GROUP BY 1, 3
+		) titles
+		ORDER BY plays DESC, name, id LIMIT 50`)
 	c.query(ctx, "top_items", &itemRows, q, args...)
+	itemLabels := map[string]*labeler{}
 	for _, r := range itemRows {
-		ch <- prometheus.MustNewConstMetric(c.itemPlayCount, prometheus.GaugeValue, float64(r.Plays), r.Name, r.Type)
+		l := itemLabels[r.Type]
+		if l == nil {
+			l = newLabeler(nil)
+			itemLabels[r.Type] = l
+		}
+		var name string
+		if r.Homonyms > 1 {
+			name = l.generate(r.Name, r.Id)
+		} else {
+			name = l.label(r.Id, r.Name)
+		}
+		ch <- prometheus.MustNewConstMetric(c.itemPlayCount, prometheus.GaugeValue, float64(r.Plays), name, r.Type)
 	}
 
 	// ── Completion (same definition as /stats/getCompletionRate) ──────────────
