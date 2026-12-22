@@ -1,7 +1,9 @@
 package sync
 
 import (
+	"context"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/Jellystics/Jellystics/internal/database/models"
@@ -73,5 +75,25 @@ func TestTracker_LibraryExcludedDuringPlay(t *testing.T) {
 	}
 	if got := d.trackedItems(); !reflect.DeepEqual(got, []string{"movie-main"}) {
 		t.Fatalf("tracked = %v", got)
+	}
+}
+
+// Emptying a full path cache must not drop answers needed in the same poll.
+func TestLookupLibraries_FullCacheKeepsAnswers(t *testing.T) {
+	m := newMockJF(t)
+	m.libraries = []jellyfin.Library{{ItemId: "kids", CollectionType: "movies"}}
+	m.locations = map[string][]string{"kids": {"/media/kids"}}
+	m.items[""] = []jellyfin.Item{{Id: "cached", Path: sp("/media/kids/c.mkv")}, {Id: "other", Path: sp("/elsewhere/o.mkv")}}
+	svc, _ := newTestService(t, m)
+	svc.pathLibraries = map[string]string{"cached": "kids"}
+	for i := range libraryCacheSize {
+		svc.pathLibraries[strconv.Itoa(i)] = ""
+	}
+	got, err := svc.lookupLibraries(context.Background(), []string{"cached", "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["cached"] != "kids" || got["other"] != "" {
+		t.Errorf("answers = %v", got)
 	}
 }

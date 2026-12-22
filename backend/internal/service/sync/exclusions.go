@@ -33,6 +33,11 @@ func (s *Service) trackingExclusions(ctx context.Context, cfg *models.AppConfig,
 // are cached so a new item is not asked about at every poll. A Jellyfin error
 // is logged and leaves the items tracked.
 func (s *Service) lookupLibraries(ctx context.Context, ids []string) (map[string]string, error) {
+	// Emptied before reading it, never between: a dropped answer would leave an
+	// excluded item tracked.
+	if s.pathLibraries == nil || len(s.pathLibraries) > libraryCacheSize {
+		s.pathLibraries = map[string]string{}
+	}
 	var missing []string
 	for _, id := range ids {
 		if _, ok := s.pathLibraries[id]; !ok {
@@ -44,9 +49,6 @@ func (s *Service) lookupLibraries(ctx context.Context, ids []string) (map[string
 		if err != nil {
 			log.Printf("[tracker] cannot find the library of %d item(s): %v", len(missing), err)
 		} else {
-			if s.pathLibraries == nil || len(s.pathLibraries) > libraryCacheSize {
-				s.pathLibraries = map[string]string{}
-			}
 			for _, id := range missing {
 				s.pathLibraries[id] = found[id]
 			}

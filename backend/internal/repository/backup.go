@@ -36,9 +36,8 @@ func (c *Container) Snapshot(ctx context.Context, fn func(view *Container) error
 }
 
 // BackupCatalog is the media catalog and the plugin event history exactly as
-// stored: archived rows and rows
-// whose parent is missing included. The List* methods used by the UI hide
-// those, a backup must not.
+// stored: archived rows and rows whose parent is missing included. The List*
+// methods used by the UI hide those, a backup must not.
 type BackupCatalog struct {
 	Libraries []models.JFLibrary
 	Items     []models.JFLibraryItem
