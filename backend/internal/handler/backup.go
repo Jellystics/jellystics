@@ -543,15 +543,11 @@ func parseBackup(data []byte) (*restorePlan, error) {
 	plan := &restorePlan{unknown: map[string]int{}, known: map[string]bool{}}
 	for _, entry := range tables {
 		for name, raw := range entry {
+			first := len(plan.plays)
 			if err := plan.add(name, raw); err != nil {
 				return nil, err
 			}
 			if nodeFormat && name == "jf_playback_activity" {
-				rows, err := decodeRows[models.JFPlaybackActivity](name, raw)
-				if err != nil {
-					return nil, err
-				}
-				first := len(plan.plays) - len(rows)
 				plan.stopDated = append(plan.stopDated, dateFromStopTime(raw, plan.plays[first:])...)
 			}
 		}
